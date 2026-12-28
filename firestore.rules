@@ -1,0 +1,105 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function own(uid) { return request.auth != null && request.auth.uid == uid; }
+    function account(uid) {
+      return own(uid) && request.auth.token.email_verified == true &&
+             request.auth.token.firebase.sign_in_provider == "google.com";
+    }
+    function createV1() { return request.resource.data.revision == 1 && request.resource.data.schemaVersion == 1; }
+    function nextRevision() {
+      return request.resource.data.revision == resource.data.revision + 1 &&
+             request.resource.data.schemaVersion == resource.data.schemaVersion &&
+             request.resource.data.id == resource.data.id &&
+             request.resource.data.createdAt == resource.data.createdAt;
+    }
+    function validClientLink(uid) {
+      let cid = request.resource.data.get('clientId', null);
+      return cid == null || (cid is string && cid.matches('^[A-Za-z0-9_-]{1,100}$') &&
+        existsAfter(/databases/$(database)/documents/users/$(uid)/clients/$(cid)));
+    }
+    function validClient() {
+      return request.resource.data.name is string && request.resource.data.name.size() > 0 &&
+        request.resource.data.name.size() <= 200 &&
+        request.resource.data.phones is list && request.resource.data.phones.size() <= 20 &&
+        request.resource.data.vehicles is list && request.resource.data.vehicles.size() <= 50 &&
+        request.resource.data.get('messengers', []) is list && request.resource.data.get('messengers', []).size() <= 20 &&
+        request.resource.data.notes is string && request.resource.data.notes.size() <= 2000;
+    }
+    function validEstimateStatus() {
+      return request.resource.data.status in ['Черновик', 'На согласовании', 'Согласован'];
+    }
+    function linkedOrder(uid, id) {
+      return !('sourceEstimateId' in request.resource.data) ||
+        (request.resource.data.sourceEstimateId == id &&
+          get(/databases/$(database)/documents/users/$(uid)/estimates/$(id)).data.status == 'Согласован' &&
+          getAfter(/databases/$(database)/documents/users/$(uid)/estimates/$(id)).data.convertedOrderId == id &&
+          request.resource.data.sourceEstimateNumber == get(/databases/$(database)/documents/users/$(uid)/estimates/$(id)).data.number &&
+          request.resource.data.lines == get(/databases/$(database)/documents/users/$(uid)/estimates/$(id)).data.lines &&
+          request.resource.data.get('clientId', null) == get(/databases/$(database)/documents/users/$(uid)/estimates/$(id)).data.get('clientId', null));
+    }
+    match /users/{uid}/orders/{id} {
+      allow read: if account(uid);
+      allow create: if account(uid) && createV1() && request.resource.data.id == id && linkedOrder(uid, id) && validClientLink(uid) &&
+        request.resource.data.number is int && request.resource.data.number > 0 &&
+        request.resource.data.number == getAfter(/databases/$(database)/documents/users/$(uid)/meta/orderCounter).data.last &&
+        ((!exists(/databases/$(database)/documents/users/$(uid)/meta/orderCounter) && request.resource.data.number == 1) ||
+          (exists(/databases/$(database)/documents/users/$(uid)/meta/orderCounter) &&
+             request.resource.data.number == get(/databases/$(database)/documents/users/$(uid)/meta/orderCounter).data.last + 1));
+      allow update: if account(uid) && nextRevision() && request.resource.data.number == resource.data.number && validClientLink(uid) &&
+        request.resource.data.get('sourceEstimateId', null) == resource.data.get('sourceEstimateId', null) &&
+        request.resource.data.get('sourceEstimateNumber', null) == resource.data.get('sourceEstimateNumber', null);
+      allow delete: if false;
+    }
+    match /users/{uid}/estimates/{id} {
+      allow read: if account(uid);
+      allow create: if account(uid) && createV1() && request.resource.data.id == id && validClientLink(uid) &&
+        validEstimateStatus() && request.resource.data.convertedOrderId == null &&
+        request.resource.data.number is int && request.resource.data.number > 0 &&
+        request.resource.data.number == getAfter(/databases/$(database)/documents/users/$(uid)/meta/estimateCounter).data.last &&
+        ((!exists(/databases/$(database)/documents/users/$(uid)/meta/estimateCounter) && request.resource.data.number == 1) ||
+          (exists(/databases/$(database)/documents/users/$(uid)/meta/estimateCounter) &&
+             request.resource.data.number == get(/databases/$(database)/documents/users/$(uid)/meta/estimateCounter).data.last + 1));
+      allow update: if account(uid) && nextRevision() && request.resource.data.number == resource.data.number &&
+        resource.data.convertedOrderId == null && validEstimateStatus() && validClientLink(uid) &&
+        (request.resource.data.convertedOrderId == null ||
+          (resource.data.status == 'Согласован' && request.resource.data.convertedOrderId == id &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['convertedOrderId','updatedAt','revision']) &&
+            !exists(/databases/$(database)/documents/users/$(uid)/orders/$(id)) &&
+            getAfter(/databases/$(database)/documents/users/$(uid)/orders/$(id)).data.sourceEstimateId == id));
+      allow delete: if false;
+    }
+    match /users/{uid}/clients/{id} {
+      allow read: if account(uid);
+      allow create: if account(uid) && createV1() && request.resource.data.id == id && validClient();
+      allow update: if account(uid) && nextRevision() && validClient();
+      allow delete: if false;
+    }
+    match /users/{uid}/priceItems/{id} {
+      allow read: if account(uid);
+      allow create: if account(uid) && createV1() && request.resource.data.id == id &&
+        request.resource.data.price is int && request.resource.data.price >= 0;
+      allow update: if account(uid) && nextRevision() &&
+        request.resource.data.price is int && request.resource.data.price >= 0;
+      allow delete: if false;
+    }
+    match /users/{uid}/expenses/{id} {
+      allow read: if account(uid);
+      allow create: if account(uid) && createV1() && request.resource.data.id == id;
+      allow update: if account(uid) && nextRevision();
+      allow delete: if false;
+    }
+    match /users/{uid}/meta/estimateCounter {
+      allow read: if account(uid);
+      allow create: if account(uid) && request.resource.data.last == 1;
+      allow update: if account(uid) && request.resource.data.last == resource.data.last + 1;
+      allow delete: if false;
+    }
+    match /users/{uid}/meta/orderCounter {
+      allow read: if account(uid);
+      allow create: if account(uid) && request.resource.data.last == 1;
+      allow update: if account(uid) && request.resource.data.last == resource.data.last + 1;
+      allow delete: if false;
+    }
+  }
+}

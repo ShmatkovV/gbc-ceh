@@ -221,3 +221,14 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Android / local Firebase config / private signing materials
+.gradle/
+**/build/
+local.properties
+**/google-services.json
+*.jks
+*.keystore
+*.p12
+*.env
+.idea/

@@ -1,0 +1,187 @@
+const assert=require('node:assert/strict');
+const C=require('../app/src/main/assets/core.js');
+const prices=C.defaultPrices();
+assert.equal(prices.length,9);
+assert.equal(prices.find(p=>p.id==='guide').price,600);
+let o=C.blankOrder();o.client='Виктор / тест';o.car='Nissan';o.engine='TD27T';
+o.lines=[C.snapshotLine(prices.find(p=>p.id==='pressure')),C.snapshotLine(prices.find(p=>p.id==='guide'),16),C.snapshotLine(prices.find(p=>p.id==='wash'))];
+o=C.validateOrder(o);assert.equal(C.orderTotal(o),13600);
+const oldLine=o.lines.find(l=>l.serviceId==='guide');
+const nextPrice=C.evolve(prices.find(p=>p.id==='guide'),{...prices.find(p=>p.id==='guide'),price:800});
+assert.equal(oldLine.price,600);
+assert.equal(C.snapshotLine(nextPrice,16).price,800);assert.equal(C.orderTotal(o),13600);
+o.payments=[{amount:5000,date:o.acceptedDate,note:'Аванс'}];o.costs=[{amount:700,date:o.acceptedDate,note:'Запчасти'}];
+assert.equal(C.balance(o),8600);assert.equal(C.directCosts(o),700);
+const e={...C.fresh(),name:'Расход',date:o.acceptedDate,amount:900,active:true};
+const r=C.report([o],[e],o.acceptedDate,o.acceptedDate);
+assert.deepEqual(r,{invoiced:13600,receipts:5000,orderCosts:700,overhead:900,netCash:3400,receivables:8600,orders:1});
+assert.equal(C.report([{...o,status:'Отменён'}],[],o.acceptedDate,o.acceptedDate).invoiced,0);
+assert.equal(C.report([{...o,status:'Отменён'}],[],o.acceptedDate,o.acceptedDate).receipts,5000);
+const changed=C.evolve(o,{...o,client:'Другой'});assert.equal(changed.revision,2);assert.equal(o.id,changed.id);assert.equal(o.createdAt,changed.createdAt);
+assert.throws(()=>C.validatePrice({...prices[0],price:-1}));
+assert.throws(()=>C.validateOrder({...o,vin:'123'}));
+assert.throws(()=>C.validateOrder({...o,lines:[{...o.lines[0],quantity:0}]}));
+assert.equal(C.validatePrice({...prices[0],price:'2500'}).price,2500);
+assert.equal(C.report([o],[e],'2050-01-01','2050-01-31').receipts,0);
+console.log('PASS: checks on catalog, immutable price snapshots, validation, payments, expenses, dates, revision.');
+let estimate=C.blankEstimate();estimate.client='Клиент';estimate.number=7;
+estimate.lines=[{...C.snapshotLine(prices[0]),kind:'work'},{...C.snapshotLine({name:'Комплект',price:1800,unit:'шт.'}),kind:'part'}];
+estimate=C.validateEstimate(estimate);
+assert.deepEqual(C.estimateTotals(estimate),{works:1500,parts:1800,total:3300});
+assert.throws(()=>C.orderFromEstimate(estimate),/согласуйте/);
+assert.throws(()=>C.validateEstimate({...estimate,status:'Готов'}));
+assert.throws(()=>C.validateEstimate({...estimate,convertedOrderId:'already'}));
+estimate.status='Согласован';
+const converted=C.orderFromEstimate(estimate);
+assert.equal(converted.id,estimate.id);assert.equal(converted.number,null);
+assert.equal(converted.sourceEstimateNumber,7);assert.equal(converted.status,'Принят');
+assert.equal(C.orderTotal(converted),3300);assert.equal(converted.lines[1].kind,'part');
+assert.notEqual(converted.lines,estimate.lines);
+assert.equal(C.report([],[],estimate.acceptedDate,estimate.acceptedDate).invoiced,0);
+console.log('PASS: preliminary statuses, separated totals, conversion, immutable copied line items.');
+// Finance: completed work is counted on completion, actual payments on their own dates.
+const done=C.validateOrder({...C.blankOrder(),number:8,client:'Клиент для отчёта',acceptedDate:'2025-03-01',status:'Готов',completedDate:'2025-03-10',
+ lines:[{...C.snapshotLine({name:'Работы',unit:'ГБЦ',price:10000}),kind:'work'},
+ {...C.snapshotLine({name:'Втулки',unit:'шт.',price:500},16),kind:'part',purchasePrice:375,purchasePaidDate:'2025-03-05'}],
+ costs:[{amount:300,date:'2025-03-04'}],payments:[{amount:10000,date:'2025-03-10'},{amount:8000,date:'2025-04-01'}]});
+const exp=[{name:'Газ',amount:700,date:'2025-03-10',active:true},{name:'Аренда',amount:1000,date:'2025-04-01',active:true}];
+const m=C.orderMoney(done);
+assert.equal(m.works,10000);assert.equal(m.parts,8000);assert.equal(m.partCost,6000);assert.equal(m.partMargin,2000);assert.equal(m.profit,11700);
+let f=C.financialAnalysis([done],exp,'2025-03-10','2025-03-10');
+assert.equal(f.picked.length,1);assert.equal(f.profit,11000);assert.equal(f.partnerShare,5500);
+assert.equal(f.receipts,10000);assert.equal(f.paidPurchases,0);assert.equal(f.cashNet,9300);
+f=C.financialAnalysis([done],exp,'2025-03-01','2025-03-31');
+assert.equal(f.profit,11000);assert.equal(f.paidPurchases,6000);assert.equal(f.cashNet,3000);
+assert.equal(f.partnerShare*2,f.profit);
+f=C.financialAnalysis([done],exp,'2025-04-01','2025-04-30');assert.equal(f.picked.length,0);assert.equal(f.receipts,8000);assert.equal(f.profit,-1000);assert.equal(f.partnerShare,0);assert.equal(f.cashNet,7000);
+assert.equal(C.financialAnalysis([done],[],'2025-03-01','2025-03-01','accepted').picked.length,1);
+assert.equal(C.financialAnalysis([done],[],'2025-03-01','2025-03-01','completed').picked.length,0);
+const missing={...done,lines:[...done.lines.slice(0,1),{...done.lines[1],purchasePrice:null,purchasePaidDate:''}]};
+assert.equal(C.financialAnalysis([missing],[],'2025-03-01','2025-03-31').partnerShare,null);
+assert.equal(C.financialAnalysis([{...done,completedDate:''}],[],'','').undatedCompleted,1);
+assert.equal(C.financialAnalysis([{...done,status:'Отменён'}],[],'2025-03-01','2025-03-31').picked.length,0);
+assert.equal(C.financialAnalysis([{...done,status:'Отменён'}],[],'2025-03-01','2025-03-31').paidPurchases,6000);
+assert.equal(C.orderMoney({...done,lines:[{name:'Неизвестный тип',quantity:1,price:50}]}).profit,null);
+assert.equal(C.orderMoney({...done,lines:[{name:'Нулевая закупка',quantity:1,price:50,kind:'part',purchasePrice:0}],costs:[]}).profit,50);
+assert.equal(C.financialAnalysis([{...done,lines:[{name:'Пример',quantity:1,price:101,kind:'work'}],costs:[]}],[],'','').partnerShare,50.5);
+assert.throws(()=>C.validateOrder({...done,lines:[{...done.lines[1],purchasePrice:null}]}),/закупочную цену/);
+assert.throws(()=>C.validateOrder({...done,lines:[{...done.lines[1],purchasePrice:-1}]}));
+assert.throws(()=>C.financialAnalysis([],[],'2025-03-11','2025-03-10'));
+assert.throws(()=>C.financialAnalysis([],[],'2025-02-31','2025-03-10'));
+const date=new Date(2025,2,12,12);
+assert.deepEqual(C.periodRange('today',date),{from:'2025-03-12',to:'2025-03-12'});
+assert.deepEqual(C.periodRange('week',date),{from:'2025-03-10',to:'2025-03-12'});
+assert.deepEqual(C.periodRange('month',date),{from:'2025-03-01',to:'2025-03-12'});
+assert.deepEqual(C.periodRange('year',date),{from:'2025-01-01',to:'2025-03-12'});
+assert.deepEqual(C.periodRange('all',date),{from:'',to:''});
+const purchasedQuote=C.validateEstimate({...C.blankEstimate(),client:'Клиент',number:9,status:'Согласован',lines:[{...done.lines[1],purchasePaidDate:''}]});
+assert.equal(purchasedQuote.lines[0].purchasePrice,375);
+assert.equal(C.orderFromEstimate(purchasedQuote).lines[0].purchasePrice,375);
+assert.equal(C.orderFromEstimate(purchasedQuote).lines[0].purchasePaidDate,'');
+assert.equal(C.financialAnalysis([],[],'','').profit,0);
+console.log('PASS: purchase and sales prices, completed vs accepted dates, cash purchases, custom periods, half rubles, unknown costs, conversion.');
+// Client directory: normalized phones, stable ids, multiple vehicles and closed history.
+assert.equal(C.phoneKey('8 (904) 322-35-12'),'79043223512');
+assert.equal(C.phoneKey('+7 904 322 35 12'),'79043223512');
+assert.equal(C.phoneKey('9043223512'),'79043223512');
+assert.deepEqual(C.phoneList(['8 (904) 322-35-12','+7 904 322 35 12','+7 900 000 00 01']),['8 (904) 322-35-12','+7 900 000 00 01']);
+const person=C.validateClient({...C.blankClient(),name:' Александр ',phones:['+7 900 000 00 01','8(904)3223512'],vehicles:[{car:'Nissan Terrano',engine:'TD27T',vin:''},{car:'BMW X5',engine:'M57',vin:''}]});
+assert.equal(person.name,'Александр');assert.equal(person.vehicles.length,2);
+assert.throws(()=>C.validateClient({...person,vehicles:[{car:'X',vin:'ABC'}]}),/VIN/);
+assert.equal(C.matchClient({client:'  АЛЕКСАНДР ',phone:'+7 (904) 322-35-12'},[person]).id,person.id);
+assert.equal(C.matchClient({client:'Другой Александр',phone:'+7 (904) 322-35-12'},[person]),null);
+assert.equal(C.matchClient({client:'Александр',phone:''},[person]),null);
+assert.equal(C.matchClient({client:'Александр',phone:person.phones[0]},[person,{...person,id:'second'}]),null);
+const historyOrders=[
+ {id:'closed',clientId:person.id,client:'Александр',phone:person.phones[0],car:'Nissan Terrano',engine:'TD27T',vin:'',acceptedDate:'2025-01-03',status:'Выдан'},
+ {id:'active',clientId:person.id,client:'Александр',phone:'+7 900 000 00 02',car:'Kia Ceed',engine:'G4FC',acceptedDate:'2025-01-04',status:'В работе'},
+ {id:'cancelled',clientId:person.id,status:'Отменён',acceptedDate:'2025-01-03'},
+ {id:'possible',client:'Александр',phone:'8(904)3223512',status:'Выдан',acceptedDate:'2025-01-02'},
+ {id:'unrelated',clientId:'other-id',phone:person.phones[0],status:'Выдан'}];
+const projection=C.clientProjection(person,historyOrders,[]);
+assert.equal(projection.vehicles.length,3);assert.equal(projection.phones.length,3);
+assert.equal(C.clientMatches(projection,'90432235'),true);
+assert.equal(C.clientMatches(projection,'KIA'),true);
+assert.equal(C.clientMatches(projection,'M57'),true);
+assert.equal(C.clientMatches(projection,'unknown'),false);
+const hist=C.clientHistory(projection,historyOrders,[]);
+assert.deepEqual(hist.closed.map(o=>o.id),['closed']);
+assert.deepEqual(hist.active.map(o=>o.id),['active']);
+assert.deepEqual(hist.cancelled.map(o=>o.id),['cancelled']);
+assert.deepEqual(hist.possible.map(o=>o.id),['possible']);
+const quoteWithClient=C.validateEstimate({...C.blankEstimate(),client:person.name,number:12,clientId:person.id,status:'Согласован',lines:[C.snapshotLine(prices[0])]});
+assert.equal(C.orderFromEstimate(quoteWithClient).clientId,person.id);
+assert.equal(C.clientFromRecord({client:'Тест',phone:'89001234567',car:'Volvo',engine:'D5'}).vehicles[0].engine,'D5');
+assert.throws(()=>C.validateOrder({...done,clientId:'../another'}),/Некорректная ссылка/);
+console.log('PASS: client identities, phone normalization, searchable directory, historical records and estimate linkage.');
+// VIN: exact match only, no fabricated model; conflict is surfaced, not silently chosen.
+const vin='X1234567890123456';
+assert.equal(C.vinKey(' x123 4567890123456 '),vin);
+assert.equal(C.validVin(vin),true);
+assert.equal(C.validVin('I1234567890123456'),false);
+const vinClient={...person,vehicles:[{id:'one',vin,car:'Nissan Terrano',engine:'TD27T'}]};
+const vinGood=C.lookupVin(vin,[vinClient],[],[]);
+assert.equal(vinGood.status,'found');assert.equal(vinGood.engine,'TD27T');assert.equal(vinGood.car,'Nissan Terrano');
+assert.equal(C.lookupVin('Z1234567890123456',[vinClient],[],[]).status,'not_found');
+assert.equal(C.lookupVin('123',[vinClient],[],[]).status,'invalid');
+const conflicting=C.lookupVin(vin,[vinClient],[{vin,car:'Nissan Terrano',engine:'TD27',status:'Выдан'}],[]);
+assert.equal(conflicting.status,'conflict');assert.equal(conflicting.engine,'');assert.equal(conflicting.candidates.length,2);
+// Per-number confirmations. A failed search is not proof of no account.
+const p1='+7 900 000 00 01',p2='8 904 322 35 12',p3='+7 900 000 00 02';
+let markers=C.setMessenger([],p1,'telegram','yes','2025-03-01T10:00:00Z');
+markers=C.setMessenger(markers,p1,'max','not_found','2025-03-01T10:00:01Z');
+markers=C.setMessenger(markers,p2,'max','yes','2025-03-01T10:00:02Z');
+assert.deepEqual(C.messengerForPhone(markers,p1),{phoneKey:'79000000001',max:'not_found',telegram:'yes'});
+assert.deepEqual(C.messengerForPhone(markers,p2),{phoneKey:'79043223512',max:'yes',telegram:'unknown'});
+assert.equal(C.messengerForPhone(markers,p3).max,'unknown');
+assert.equal(C.allowedMessengers(markers,p1).length,1);
+const withMarkers=C.validateClient({...vinClient,phones:[p1,p2],messengers:markers});
+const later=C.setMessenger([],p1,'max','yes','2025-04-01T10:00:00Z');
+const projected=C.clientProjection(withMarkers,[{clientId:withMarkers.id,phone:p1,messengers:later}],[]);
+assert.equal(C.messengerForPhone(projected.messengers,p1).max,'yes');
+assert.equal(C.messengerForPhone(C.knownMessengers(p1,null,[projected]),p1).telegram,'yes');
+assert.equal(C.knownMessengers(p1,null,[projected,{...projected,id:'other'}]).length,0);
+assert.equal(C.messengerForPhone(C.knownMessengers(p1,projected.id,[projected,{...projected,id:'other'}]),p1).max,'yes');
+const markedQuote=C.validateEstimate({...C.blankEstimate(),client:'Клиент',number:1,phone:p1,messengers:markers,status:'Согласован',lines:[C.snapshotLine(prices[0])]});
+assert.equal(markedQuote.messengers.length,1);
+assert.equal(C.messengerForPhone(C.orderFromEstimate(markedQuote).messengers,p1).telegram,'yes');
+assert.equal(C.validateOrder({...done,phone:p3,messengers:markers}).messengers.length,0);
+assert.equal(C.clientFromRecord(markedQuote).messengers.length,1);
+console.log('PASS: exact VIN lookup, conflicts, per-number statuses, privacy unknown, current contact only and estimate conversion.');
+
+// Per-operation progress, automatic readiness, reopen and legacy orders.
+let checklist={...C.blankOrder(),client:'Проверка операций',acceptedDate:'2025-01-01',status:'В работе',lines:[
+ {...C.snapshotLine(prices[0]),workDone:false},
+ {...C.snapshotLine(prices[1],2),workDone:false},
+ {id:'part-no-tick',kind:'part',name:'Деталь',unit:'шт.',quantity:1,price:500,purchasePrice:300}
+]};
+assert.deepEqual(C.workProgress(checklist),{total:2,done:0,unknown:0,allDone:false});
+const beforeSum=C.orderTotal(checklist),completionDay='2025-03-10';
+checklist=C.toggleWork(checklist,0,completionDay);
+assert.equal(checklist.status,'В работе');assert.equal(checklist.lines[0].workDone,true);
+checklist=C.toggleWork(checklist,1,completionDay);
+assert.equal(checklist.status,'Готов');assert.equal(checklist.completedDate,completionDay);
+assert.equal(C.orderTotal(checklist),beforeSum);assert.equal(checklist.lines[2].workDone,undefined);
+assert.throws(()=>C.toggleWork(checklist,2,completionDay),/работу/);
+assert.equal(C.validateOrder(checklist).completedDate,completionDay);
+checklist=C.toggleWork(checklist,0,completionDay);
+assert.equal(checklist.status,'В работе');assert.equal(checklist.completedDate,'');
+assert.equal(C.reconcileWorkStatus({...checklist,lines:[checklist.lines[2]]},completionDay).status,'В работе');
+let unknown={...checklist,lines:[{...checklist.lines[1]}, {kind:'unknown',name:'Старая позиция',price:200,quantity:1}]};
+assert.equal(C.workProgress(unknown).allDone,false);
+assert.equal(C.reconcileWorkStatus(unknown,completionDay).status,'В работе');
+const legacyWork={...C.snapshotLine(prices[0])};
+assert.equal(C.materializeChecklist({...checklist,status:'Готов',lines:[legacyWork]}).lines[0].workDone,true);
+assert.equal(C.materializeChecklist({...checklist,status:'В работе',lines:[legacyWork]}).lines[0].workDone,false);
+assert.equal(C.reconcileWorkStatus({...checklist,status:'Готов'},completionDay).status,'В работе');
+console.log('PASS: operation checklist, excluded parts, no premature readiness, completion date, reopen, legacy migration and totals.');
+
+// Dial numbers are independent of loose matching and preserve explicit international codes.
+assert.equal(C.dialNumber('8 (978) 555-12-34'),'+79785551234');
+assert.equal(C.dialNumber('978 555 12 34'),'+79785551234');
+assert.equal(C.dialNumber('+49 69 1234 5678'),'+496912345678');
+assert.equal(C.dialNumber('+44 20 1234 5678'),'+442012345678');
+assert.equal(C.dialNumber('0049 69 1234 5678'),'+496912345678');
+assert.equal(C.dialNumber('555-12-34'),'5551234');
+for(const invalid of ['', '112','+0123456789','+7 978 555 12 34 доб. 22','*100#','tel:+79785551234','+7 978 555 12 34;123'])assert.equal(C.dialNumber(invalid),'',invalid);
+console.log('PASS: strict dial normalization, Russian formats, international prefixes, local subscriber number and rejected extensions/commands.');

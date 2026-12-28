@@ -1,0 +1,44 @@
+plugins { id 'com.android.application' }
+def configured = file('google-services.json').exists()
+if (configured) { apply plugin: 'com.google.gms.google-services' }
+
+android {
+    namespace 'ru.gbcceh.app'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'ru.gbcceh.app'
+        minSdk 26
+        targetSdk 35
+        versionCode 7
+        versionName '1.6.0-alpha'
+        buildConfigField 'boolean', 'FIREBASE_CONFIGURED', configured.toString()
+    }
+    buildFeatures { buildConfig true }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    signingConfigs {
+        if (System.getenv('GBC_KEYSTORE')) {
+            release {
+                storeFile file(System.getenv('GBC_KEYSTORE'))
+                storePassword System.getenv('GBC_STORE_PASSWORD')
+                keyAlias System.getenv('GBC_KEY_ALIAS')
+                keyPassword System.getenv('GBC_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (System.getenv('GBC_KEYSTORE')) { signingConfig signingConfigs.release }
+        }
+    }
+}
+dependencies {
+    implementation platform('com.google.firebase:firebase-bom:33.13.0')
+    implementation 'com.google.firebase:firebase-auth'
+    implementation 'com.google.firebase:firebase-firestore'
+    implementation 'androidx.core:core:1.13.1'
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'androidx.credentials:credentials:1.3.0'
+    implementation 'androidx.credentials:credentials-play-services-auth:1.3.0'
+    implementation 'com.google.android.libraries.identity.googleid:googleid:1.1.1'
+}
