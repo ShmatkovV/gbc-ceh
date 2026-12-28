@@ -185,3 +185,17 @@ assert.equal(C.dialNumber('0049 69 1234 5678'),'+496912345678');
 assert.equal(C.dialNumber('555-12-34'),'5551234');
 for(const invalid of ['', '112','+0123456789','+7 978 555 12 34 доб. 22','*100#','tel:+79785551234','+7 978 555 12 34;123'])assert.equal(C.dialNumber(invalid),'',invalid);
 console.log('PASS: strict dial normalization, Russian formats, international prefixes, local subscriber number and rejected extensions/commands.');
+
+// Issue only ready orders and keep a single immutable final receipt.
+const issueReady=C.validateOrder({...C.blankOrder(),client:'Выдача',status:'Готов',completedDate:C.localDay(),lines:[{...C.snapshotLine(prices.find(p=>p.id==='pressure')),workDone:true}],payments:[{id:'advance',date:C.localDay(),amount:500,note:'Аванс'}]});
+const issueResult=C.issueOrder(issueReady,1000);
+assert.equal(issueReady.status,'Готов');assert.equal(issueReady.payments.length,1);
+assert.equal(issueResult.status,'Выдан');assert.equal(issueResult.payments.length,2);
+assert.equal(C.balance(issueResult),1000);assert.equal(issueResult.payments[1].date,C.localDay());
+assert.equal(issueResult.completedDate,issueReady.completedDate);
+assert.equal(C.issueOrder(issueReady,0).payments.length,1);
+assert.equal(C.balance(C.issueOrder(issueReady,2100)),-100);
+for(const value of [-1,0.5,'','abc'])assert.throws(()=>C.issueOrder(issueReady,value));
+assert.throws(()=>C.issueOrder(issueResult,1));
+assert.throws(()=>C.issueOrder({...issueReady,status:'В работе'},1));
+console.log('PASS: ready-only issue, receipt, advance, debt, overpayment, zero payment and immutable inputs.');

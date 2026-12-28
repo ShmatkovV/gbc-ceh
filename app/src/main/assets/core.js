@@ -103,6 +103,15 @@ function validateEstimate(o){
  v.lines=v.lines.map(l=>{const x={...l,kind:l.kind==='part'?'part':'work'};delete x.purchasePaidDate;delete x.workDone;return x;});
  return v;
 }
+/** Record the last payment and issue the ready order as a single transaction. */
+function issueOrder(o,amount,date=localDay()){
+ if(o.status!=='Готов')throw Error('Выдать можно только готовый заказ');
+ const sum=integer(amount,'Оплата клиента');
+ if(!validDate(date))throw Error('Неверная дата оплаты');
+ const next={...o,status:'Выдан',payments:(o.payments||[]).map(p=>({...p}))};
+ if(sum>0)next.payments.push({id:uid(),date,amount:sum,note:'Оплата при выдаче'});
+ return validateOrder(next);
+}
 function orderMoney(o){
  let works=0,parts=0,unknownRevenue=0,partCost=0,missingPurchase=0,unknownLines=0;
  for(const l of o.lines||[]){
@@ -307,5 +316,5 @@ function knownMessengers(phone,clientId,clients){
  return contacts.length===1?allowedMessengers(contacts[0].messengers||[],[phone]):[];
 }
 
-return {SCHEMA,STATUSES,ESTIMATE_STATUSES,CATALOG,timestamp,localDay,uid,integer,title,fresh,evolve,defaultPrices,snapshotLine,totalLines,payments,directCosts,orderTotal,balance,blankOrder,validateOrder,blankEstimate,validateEstimate,estimateTotals,orderFromEstimate,validatePrice,report,lineKind,hasPurchase,isDone,inPeriod,orderMoney,periodRange,financialAnalysis,normalizeName,phoneKey,dialNumber,phoneList,blankClient,validateClient,clientFromRecord,clientProjection,phoneCandidates,matchClient,clientMatches,clientHistory,vinKey,validVin,lookupVin,MESSENGER_CHANNELS,MESSENGER_STATES,mergeMessengers,messengerForPhone,setMessenger,allowedMessengers,knownMessengers,workIsDone,materializeChecklist,workProgress,reconcileWorkStatus,toggleWork};
+return {SCHEMA,STATUSES,ESTIMATE_STATUSES,CATALOG,timestamp,localDay,uid,integer,title,fresh,evolve,defaultPrices,snapshotLine,totalLines,payments,directCosts,orderTotal,balance,blankOrder,validateOrder,issueOrder,blankEstimate,validateEstimate,estimateTotals,orderFromEstimate,validatePrice,report,lineKind,hasPurchase,isDone,inPeriod,orderMoney,periodRange,financialAnalysis,normalizeName,phoneKey,dialNumber,phoneList,blankClient,validateClient,clientFromRecord,clientProjection,phoneCandidates,matchClient,clientMatches,clientHistory,vinKey,validVin,lookupVin,MESSENGER_CHANNELS,MESSENGER_STATES,mergeMessengers,messengerForPhone,setMessenger,allowedMessengers,knownMessengers,workIsDone,materializeChecklist,workProgress,reconcileWorkStatus,toggleWork};
 });

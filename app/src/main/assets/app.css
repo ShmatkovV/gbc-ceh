@@ -122,3 +122,16 @@ nav{position:fixed;bottom:0;left:0;right:0;z-index:10;background:#fff;border-top
 .part-inputs{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
 .part-inputs input{width:100%;min-width:0;padding:12px 6px}
 .part-inputs .field span{font-size:10px}
+
+/* Issuance: one short payment form with the outstanding balance already filled. */
+.payment-overlay{position:fixed;inset:0;z-index:1100;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(15,18,23,.64);overflow:auto}
+.payment-dialog{width:min(100%,410px);max-height:calc(100dvh - 32px);overflow:auto;background:var(--paper,#fff);color:var(--ink,#202124);border-radius:16px;padding:18px;box-shadow:0 12px 48px #0004}
+.payment-dialog h2{font-size:21px}
+.payment-dialog .sumrow{margin-top:8px;gap:8px}
+.payment-balance{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#edf4ee;border:1px solid #d5e7db;border-radius:10px;padding:12px;margin:12px 0}
+.payment-balance strong{font-size:21px;color:#147249}
+.payment-dialog .field input{font-size:22px;font-weight:700}
+.payment-dialog #issue-remaining{margin:9px 0 14px;min-height:18px}
+.payment-dialog .toolbar .btn{min-height:44px}
+
+#toast{z-index:1200}

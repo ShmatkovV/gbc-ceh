@@ -53,7 +53,7 @@ function render(){
  $('#main').innerHTML=(pages[state.page]||renderOrders)();
  if(state.page==='orderEdit')refreshTotals();else if(state.page==='estimateEdit')refreshEstimateTotals();
 }
-function go(p){if(state.editor&&state.editor.changed&&!confirm('Покинуть форму без сохранения изменений?'))return;state.page=p;state.editor=null;state.shareChoice=null;render();window.scrollTo(0,0);}
+function go(p){if(state.editor&&state.editor.changed&&!confirm('Покинуть форму без сохранения изменений?'))return;state.page=p;state.editor=null;state.shareChoice=null;state.issuePayment=null;render();window.scrollTo(0,0);}
 function statusPill(s){const k=s==='Готов'||s==='Выдан'?'good':s==='В работе'||s==='Дефектовка'?'work':s==='Отменён'?'cancel':s.startsWith('Ожидает')?'warn':'';return '<span class="pill '+k+'">'+h(s)+'</span>';}
 function empty(icon,title,desc,action='',label=''){return '<div class="empty"><span class="empty-icon" aria-hidden="true">'+icon+'</span><h2>'+h(title)+'</h2><p>'+h(desc)+'</p>'+(action?'<button class="btn primary" data-act="'+action+'">'+h(label)+'</button>':'')+'</div>'}
 function field(name,label,value,opt={}){const type=opt.type||'text',full=opt.full?' full':'',placeholder=opt.placeholder?' placeholder="'+h(opt.placeholder)+'"':'',extra=opt.extra||'';
@@ -76,7 +76,7 @@ function renderOrders(){
  '<section id="order-list">'+(list.length?list.map(o=>'<button class="order-card" data-act="open-order" data-id="'+h(o.id)+'"><div class="status-line"><span class="muted">'+h(number(o))+' · '+dateLabel(o.acceptedDate)+'</span>'+statusPill(o.status)+'</div><div class="order-title">'+h((o.car||o.engine||o.detail)+(o.car&&o.engine?' · '+o.engine:''))+'</div><div class="muted">'+h(o.client)+' · '+h(o.detail)+'</div><div class="statline"><span class="muted">'+(C.balance(o)>0?'К получению '+fmt(C.balance(o)):C.balance(o)<0?'Переплата '+fmt(-C.balance(o)):'Оплачено '+fmt(C.payments(o)))+'</span><b class="money">'+fmt(C.orderTotal(o))+'</b></div></button>').join(''):empty('▤',all.length?'Нет подходящих заказов':'Заказов пока нет',all.length?'Попробуйте другой фильтр или поиск':'Создайте первый заказ цеха.',all.length?'':'new-order','Создать заказ'))+'</section>'+draftCards('orders');
 }
 function openOrder(id,draft=null,edit=false){
- state.shareChoice=null;const existing=id?getItem('orders',id):null;
+ state.shareChoice=null;state.issuePayment=null;const existing=id?getItem('orders',id):null;
  if(id&&!existing&&!draft){notify('Заказ не найден');return;}
  const value=C.materializeChecklist(draft?clone(draft.value):existing?clone(existing):C.blankOrder());
  state.editor={collection:'orders',value,base:existing?clone(existing):null,changed:!!draft,draft,conflict:!!draft&&!!existing&&(draft.value.revision!==existing.revision+1||draft.status==='conflict')};
@@ -165,7 +165,6 @@ function renderOrderView(){
  const phones=C.phoneList(o.phone);
  const locked=state.sending.has(idKey('orders',o.id))||!!state.drafts[idKey('orders',o.id)];
  const closed=['Выдан','Отменён'].includes(o.status);
- const amount=m.profit===null?null:Math.max(0,m.profit)/2;
  const checklist=(o.lines||[]).map((l,i)=>C.lineKind(l)==='work'?'<div class="compact-work-row">'+workMark(l,i,o,locked)+'<span class="grow">'+h(l.name)+' <small>· '+h(l.quantity)+' шт.</small>'+'</span><b class="money">'+fmt(l.quantity*l.price)+'</b></div>':'').join('');
  const rows=partRows.map(l=>'<div class="compact-part"><div class="row between"><b>'+h(l.name)+' · '+h(l.quantity)+' шт.'+'</b><b class="money">'+fmt(l.quantity*l.price)+'</b></div><div class="muted small">Закупка: '+(C.hasPurchase(l)?fmt(l.quantity*l.purchasePrice):'не указана')+' · Маржа: '+(C.hasPurchase(l)?fmt(l.quantity*(l.price-l.purchasePrice)):'—')+'</div></div>').join('');
  return '<button class="nav-back" data-act="nav" data-page="orders">Заказы</button>'+
@@ -174,7 +173,7 @@ function renderOrderView(){
  '<div class="vstack compact-order"><section class="card compact-card"><div class="row between"><div class="grow"><h2>'+h(o.client)+'</h2><p class="muted">'+h([o.car,o.engine,o.detail].filter(Boolean).join(' · '))+'</p></div>'+(o.clientId?'<button class="btn light smallbtn" data-act="client-view" data-id="'+h(o.clientId)+'">Карточка клиента</button>':'')+'</div>'+
  phones.map(phone=>'<div class="compact-phone"><b>'+h(phone)+'</b>'+dialButton(phone)+'</div>').join('')+
  (o.vin?'<p class="muted small">VIN: '+h(o.vin)+'</p>':'')+(o.dueDate?'<p class="muted small">Срок: '+dateLabel(o.dueDate)+'</p>':'')+
- (o.notes||o.diagnostics?'<details><summary>Примечания / дефектовка</summary><p class="preserve-notes">'+h([o.notes,o.diagnostics].filter(Boolean).join('\n'))+'</p></details>':'')+
+ (o.notes?'<details><summary>Примечания</summary><p class="preserve-notes">'+h(o.notes)+'</p></details>':'')+
  shareControls('orders',o.id)+'</section>'+
  '<section class="card compact-card"><div class="card-title">Работы <span>'+workProgressText(o)+'</span></div>'+
  (p.total?'<progress class="check-progress" value="'+p.done+'" max="'+p.total+'"></progress>':'')+
@@ -187,13 +186,59 @@ function renderOrderView(){
  compactRow('Работы',fmt(m.works))+compactRow('Продажа запчастей',fmt(m.parts))+compactRow('Себестоимость запчастей',m.missingPurchase?'Не указана':fmt(m.partCost))+compactRow('Маржа на запчастях',moneyValue(m.partMargin))+
  (m.otherCosts?compactRow('Прямые расходы',fmt(m.otherCosts)):'')+
  '<div class="total-box"><span>Клиенту · всего</span><strong class="money">'+fmt(m.total)+'</strong></div>'+
- compactRow(C.isDone(o)?'Прибыль до общих расходов':'Расчётная прибыль',moneyValue(m.profit),'profit-row')+
- compactRow('Виктор 50% / Тимур 50%',amount===null?'—':fmt(amount)+' / '+fmt(amount))+
- (m.missingPurchase?'<p class="muted small">Введите закупочные цены в запчастях, чтобы рассчитать прибыль.</p>':'')+
  compactRow('Оплачено',fmt(C.payments(o)))+compactRow(C.balance(o)<0?'Переплата':'К получению',fmt(Math.abs(C.balance(o))))+
  '</section>'+
  (o.status==='Готов'?'<button class="btn primary block" data-act="issue-order"'+(locked?' disabled':'')+'>Выдать заказ</button>':'')+
- '</div>';
+ '</div>'+renderIssuePayment(o);
+}
+function issueFeedback(o,raw){
+ try{
+   const amount=C.integer(raw,'Оплата клиента'),left=C.balance(o)-amount;
+   return {ok:true,text:left>0?'Остаток долга: '+fmt(left):left<0?'Переплата: '+fmt(-left):'Оплата полностью закрыта'};
+ }catch(e){return {ok:false,text:'Укажите сумму оплаты в рублях, включая 0.'};}
+}
+function renderIssuePayment(o){
+ const draft=state.issuePayment;
+ if(!draft||draft.id!==o.id||o.status!=='Готов')return '';
+ const feedback=issueFeedback(o,draft.amount);
+ return '<div class="payment-overlay"><section class="payment-dialog" role="dialog" aria-modal="true" aria-labelledby="issue-dialog-title">'+
+ '<div class="row between"><h2 id="issue-dialog-title">Выдача заказа</h2><button class="iconbtn" data-act="cancel-issue" aria-label="Закрыть">×</button></div>'+
+ '<div class="muted small">'+h(o.client)+' · '+h(number(o))+'</div>'+
+ compactRow('Стоимость заказа',fmt(C.orderTotal(o)))+compactRow('Уже оплачено',fmt(C.payments(o)))+
+ '<div class="payment-balance"><span>К получению</span><strong class="money">'+fmt(Math.max(0,C.balance(o)))+'</strong></div>'+
+ '<label class="field"><span>Получено от клиента, ₽</span><input id="issue-amount" type="number" inputmode="numeric" min="0" max="1000000000" step="1" value="'+h(draft.amount)+'" autocomplete="off"></label>'+
+ '<p class="muted small" id="issue-remaining" role="status">'+h(feedback.text)+'</p>'+
+ '<div class="toolbar"><button class="btn light grow" data-act="cancel-issue">Отмена</button><button id="issue-confirm" class="btn primary grow" data-act="confirm-issue"'+(feedback.ok?'':' disabled')+'>Выдать и сохранить</button></div></section></div>';
+}
+function startIssuePayment(){
+ const ed=state.editor;if(state.page!=='orderView'||!ed||ed.value.status!=='Готов'||ed.quickPending||ed.changed||ed.conflict)return;
+ const key=idKey('orders',ed.value.id),actual=getItem('orders',ed.value.id);
+ if(state.sending.has(key)||state.drafts[key]||!actual||actual.revision!==ed.base?.revision){notify('Сначала дождитесь сохранения актуального заказа.');return;}
+ state.issuePayment={id:ed.value.id,revision:actual.revision,amount:String(Math.max(0,C.balance(ed.value)))};
+ render();
+}
+function cancelIssuePayment(){state.issuePayment=null;render();}
+function updateIssuePayment(raw){
+ if(!state.issuePayment||!state.editor)return;
+ state.issuePayment.amount=String(raw);
+ const feedback=issueFeedback(state.editor.value,raw),label=$('#issue-remaining'),confirmButton=$('#issue-confirm');
+ if(label)label.textContent=feedback.text;if(confirmButton)confirmButton.disabled=!feedback.ok;
+}
+function confirmIssuePayment(){
+ const ed=state.editor,draft=state.issuePayment;
+ if(!draft||state.page!=='orderView'||!ed||ed.quickPending||ed.conflict||ed.changed||ed.value.id!==draft.id)return;
+ const key=idKey('orders',draft.id),actual=getItem('orders',draft.id);
+ if(!actual||actual.revision!==draft.revision||actual.status!=='Готов'||state.sending.has(key)||state.drafts[key]){
+   state.issuePayment=null;openOrder(draft.id);notify('Заказ изменился. Проверьте сумму и повторите выдачу.');return;
+ }
+ try{
+   const before=clone(ed.value),issued=C.issueOrder(ed.value,draft.amount);
+   state.issuePayment=null;ed.value=issued;ed.changed=true;
+   const ok=saveEditor('orders',true,true);
+   if(!ok&&state.editor===ed&&!ed.conflict&&!state.drafts[key]){
+     ed.value=before;ed.changed=false;state.issuePayment=draft;render();
+   }
+ }catch(e){notify(e.message);}
 }
 function quickPart(){
  const ed=state.editor;if(!ed||state.page!=='orderView'||ed.quickPending||state.drafts[idKey('orders',ed.value.id)])return;
@@ -213,8 +258,7 @@ function inputLine(l,i){
  return '<div class="line-item"><div class="row between">'+(!estimate?workMark(l,i,state.editor.value):'')+'<div class="grow"><b>'+h(l.name||(part?'Новая запчасть':'Своя работа'))+'</b><div class="muted">шт.'+(unknown?' · Не выбран тип':'')+'</div></div><button class="iconbtn" data-act="remove-line" data-i="'+i+'" aria-label="Убрать позицию">×</button></div>'+
  (unknown?'<div class="toolbar"><button class="btn light smallbtn" data-act="classify-line" data-i="'+i+'" data-kind="work">Это работа</button><button class="btn light smallbtn" data-act="classify-line" data-i="'+i+'" data-kind="part">Это запчасть</button></div>':'')+
  ((part||!l.serviceId)?'<label class="field"><span>'+ (part?'Название запчасти':'Название работы')+'</span><input id="line-name-'+i+'" data-line="'+i+'" data-field="name" value="'+h(l.name)+'" placeholder="'+(part?'Например, направляющая втулка':'Введите название работы')+'"></label>':'')+
- (part?'<div class="part-inputs">'+input('quantity','Кол-во, шт.',l.quantity,'max="10000"')+input('purchasePrice','Входная, ₽/шт.',l.purchasePrice,'placeholder="Не указана"')+input('price','Продажная, ₽/шт.',l.price)+'</div><div class="part-summary"><span>Себестоимость <b id="line-cost-'+i+'">'+(C.hasPurchase(l)?fmt(qty*Number(l.purchasePrice)):'—')+'</b></span><span>Маржа <b id="line-margin-'+i+'">'+(C.hasPurchase(l)?fmt(qty*(price-Number(l.purchasePrice))):'—')+'</b></span><span>Клиенту <b class="money" id="line-total-'+i+'">'+fmt(qty*price)+'</b></span></div>'+
- (!estimate?'<label class="field"><span>Дата оплаты закупки поставщику (после полной оплаты позиции)</span><input type="date" data-line="'+i+'" data-field="purchasePaidDate" value="'+h(l.purchasePaidDate||'')+'"></label>':''):
+ (part?'<div class="part-inputs">'+input('quantity','Кол-во, шт.',l.quantity,'max="10000"')+input('purchasePrice','Входная, ₽/шт.',l.purchasePrice,'placeholder="Не указана"')+input('price','Продажная, ₽/шт.',l.price)+'</div><div class="part-summary"><span>Себестоимость <b id="line-cost-'+i+'">'+(C.hasPurchase(l)?fmt(qty*Number(l.purchasePrice)):'—')+'</b></span><span>Маржа <b id="line-margin-'+i+'">'+(C.hasPurchase(l)?fmt(qty*(price-Number(l.purchasePrice))):'—')+'</b></span><span>Клиенту <b class="money" id="line-total-'+i+'">'+fmt(qty*price)+'</b></span></div>':
  '<div class="line-inputs">'+input('quantity','Кол-во, шт.',l.quantity,'max="10000"')+input('price','Цена, ₽',l.price)+'<b class="money" id="line-total-'+i+'">'+fmt(qty*price)+'</b></div>')+'</div>';
 }
 function moneyEntry(p,i,k){return '<div class="line-item"><div class="row between"><label class="field grow"><span>Дата</span><input type="date" data-moneykind="'+k+'" data-i="'+i+'" data-field="date" value="'+h(p.date)+'"></label><button class="iconbtn" data-act="remove-money" data-kind="'+k+'" data-i="'+i+'" aria-label="Убрать запись">×</button></div><div class="formgrid" style="margin-top:8px"><label class="field"><span>Сумма, ₽</span><input type="number" step="1" min="0" inputmode="numeric" data-moneykind="'+k+'" data-i="'+i+'" data-field="amount" value="'+h(p.amount)+'"></label><label class="field"><span>Назначение</span><input data-moneykind="'+k+'" data-i="'+i+'" data-field="note" value="'+h(p.note)+'"></label></div></div>';}
@@ -228,11 +272,11 @@ function renderOrderEditor(){
  field('client','Клиент / автосервис *',o.client,{full:true})+field('phone','Телефон',o.phone,{full:true,type:'tel'})+'<div class="field full" id="record-messengers">'+recordContactContent(o)+'</div>'+
  field('car','Автомобиль',o.car,{full:true})+field('engine','Код / модель двигателя',o.engine)+field('detail','Деталь *',o.detail,{placeholder:'ГБЦ, блок, коллектор'})+
  field('vin','VIN (необязательно)',o.vin,{full:true,extra:'maxlength="24" autocapitalize="characters"'})+'<div class="field full" id="record-vin-hint">'+vinHint(o)+'</div>'+field('acceptedDate','Принят',o.acceptedDate,{type:'date'})+field('dueDate','Срок выдачи',o.dueDate,{type:'date'})+
- field('status','Статус',o.status,{type:'select',options:C.STATUSES,full:true})+field('completedDate','Дата выполнения (если пусто при первом завершении — сегодня)',o.completedDate||'',{type:'date',full:true})+field('notes','Комплектность / жалобы',o.notes,{type:'textarea',full:true})+field('diagnostics','Дефектовка / замеры',o.diagnostics,{type:'textarea',full:true})+'</div></section>'+
+ field('status','Статус',o.status,{type:'select',options:C.STATUSES.filter(x=>x!=='Выдан'||o.status==='Выдан'&&(ed.base?.status==='Выдан'||ed.draft?.value?.status==='Выдан')),full:true})+field('completedDate','Дата выполнения (если пусто при первом завершении — сегодня)',o.completedDate||'',{type:'date',full:true})+field('notes','Комплектность / жалобы',o.notes,{type:'textarea',full:true})+'</div></section>'+
  '<section class="card"><div class="card-title">Работы <span id="order-work-progress" class="work-progress">'+workProgressText(o)+'</span></div><div id="order-lines">'+(lines('work')?lines('work'):'<p class="muted">Услуги пока не добавлены.</p>')+'</div>'+
  '<div class="divider"></div><label class="field"><span>Услуга из прайса</span><select id="service-select"><option value="">Выбрать услугу…</option>'+prices.map(p=>'<option value="'+h(p.id)+'">'+h(p.name)+' · '+fmt(p.price)+' / шт.</option>').join('')+'</select></label><div class="toolbar" style="margin-top:10px"><button class="btn secondary grow" data-act="add-service">Добавить из прайса</button><button class="btn light" data-act="add-custom" data-kind="work">Своя работа</button></div>'+
  '</section><section class="card" id="part-list"><div class="card-title">Запчасти и материалы</div>'+(lines('part')||'<p class="muted">Запчасти пока не добавлены.</p>')+'<button class="btn secondary block" data-act="add-custom" data-kind="part">＋ Добавить запчасть</button><p class="muted small">Закупка учитывается в себестоимости автоматически. Не дублируйте её в прямых расходах. Закупочная цена в клиентский PDF не включается.</p></section>'+
- '<section class="card"><div class="card-title">Расчёт заказа</div><div class="vstack finance-rows"><div class="sumrow"><span>Работы</span><b id="order-works">0 ₽</b></div><div class="sumrow"><span>Продажа запчастей</span><b id="order-parts">0 ₽</b></div><div class="sumrow"><span>Себестоимость запчастей</span><b id="order-purchase">0 ₽</b></div><div class="sumrow"><span>Маржа на запчастях</span><b id="order-margin">0 ₽</b></div><div class="sumrow"><span>Результат до общих расходов</span><b id="order-profit">0 ₽</b></div></div><div class="total-box"><span>Стоимость заказа для клиента</span><strong class="money" id="order-total">0 ₽</strong></div></section>'+
+ '<section class="card"><div class="card-title">Расчёт заказа</div><div class="vstack finance-rows"><div class="sumrow"><span>Работы</span><b id="order-works">0 ₽</b></div><div class="sumrow"><span>Продажа запчастей</span><b id="order-parts">0 ₽</b></div><div class="sumrow"><span>Себестоимость запчастей</span><b id="order-purchase">0 ₽</b></div><div class="sumrow"><span>Маржа на запчастях</span><b id="order-margin">0 ₽</b></div></div><div class="total-box"><span>Стоимость заказа для клиента</span><strong class="money" id="order-total">0 ₽</strong></div></section>'+
  '<section class="card"><div class="card-title">Оплаты / аванс <b class="money" id="paid-total">'+fmt(safeSum(o.payments))+'</b></div>'+(o.payments||[]).map((p,i)=>moneyEntry(p,i,'payments')).join('')+'<button class="btn secondary block" data-act="add-money" data-kind="payments" style="margin-top:10px">＋ Добавить оплату</button><div class="divider"></div><div class="sumrow"><span id="balance-label">К получению</span><b class="money" id="balance-total">'+fmt(Math.abs(o.lines.reduce((a,l)=>a+(Number(l.price)||0)*(Number(l.quantity)||0),0)-safeSum(o.payments)))+'</b></div></section>'+
  '<section class="card"><div class="card-title">Прочие прямые расходы (без учтённой закупки) <b class="money" id="cost-total">'+fmt(safeSum(o.costs))+'</b></div>'+(o.costs||[]).map((p,i)=>moneyEntry(p,i,'costs')).join('')+'<button class="btn secondary block" data-act="add-money" data-kind="costs" style="margin-top:10px">＋ Добавить расход</button></section>'+
  '<div class="action-row">'+(o.number?'<button class="btn secondary grow" data-act="print-order">Акт / PDF</button>':'')+'<button class="btn primary grow" data-act="save-order"'+(ed.conflict?' disabled':'')+'>Сохранить заказ</button></div>'+
@@ -269,7 +313,6 @@ function refreshTotals(){
  $('#order-works').textContent=fmt(t.works);$('#order-parts').textContent=fmt(t.parts);
  $('#order-purchase').textContent=t.missing?'Не указана':fmt(t.purchases);
  $('#order-margin').textContent=t.missing||t.unknown?'—':fmt(t.parts-t.purchases);
- $('#order-profit').textContent=t.missing||t.unknown?'—':fmt(sum-t.purchases-cost);
  $('#order-total').textContent=fmt(sum);$('#paid-total').textContent=fmt(paid);$('#cost-total').textContent=fmt(cost);$('#balance-total').textContent=fmt(Math.abs(sum-paid));$('#balance-label').textContent=sum>=paid?'К получению':'Переплата';
 }
 function customDialog(kind='work'){
@@ -339,11 +382,11 @@ function renderSettings(){
  '<div class="vstack"><div class="card"><div class="card-title">Аккаунт и синхронизация</div><div class="sumrow"><span>Режим</span><b>'+h(state.mode==='local'?'Локальная проверка':s[0])+'</b></div>'+(state.account?'<div class="divider"></div><p><b>'+h(state.account.name||'Аккаунт Google')+'</b></p><p class="muted">'+h(state.account.email||'')+'</p><button class="btn secondary block" style="margin-top:12px" data-act="logout">Выйти</button>':'<p class="muted" style="margin-top:10px">Google Firebase подключается в Android-сборке после настройки проекта. Эта проверочная версия не синхронизирует данные.</p>')+'</div>'+
  '<div class="card"><div class="card-title">Менеджер</div><label class="field"><span>Телефон получателя в MAX</span><input id="manager-phone" type="tel" value="'+h(managerPhone())+'" placeholder="+7…"></label><button class="btn primary block" data-act="save-manager" style="margin-top:8px">Сохранить</button><p class="muted small">При отправке PDF в MAX выберите чат менеджера; номер будет скопирован.</p></div>'+
  '<div class="card"><div class="card-title">Резервная копия</div><p class="muted">Выгрузите сохранённые заказы, предварительные заказ-наряды, клиентов, прайс, расходы и локальные черновики в JSON. Храните файл в защищённом месте; в нём могут быть персональные данные.</p><button class="btn secondary block" data-act="backup" style="margin-top:13px">Сохранить резервную копию</button>'+(state.mode==='local'?'<button class="btn secondary block" data-act="restore-backup">Восстановить из JSON</button>':'')+'</div>'+
- '<div class="card"><div class="card-title">О приложении <span class="pill">v1.7 α</span></div><p>ГБЦ ЦЕХ · Симферополь</p><p class="muted" style="margin-top:6px">Схема базы v1. Данные заказов независимы от версий приложения.</p><p class="muted" style="margin-top:8px">Восстановление из JSON доступно для локальной версии.</p></div></div>';
+ '<div class="card"><div class="card-title">О приложении <span class="pill">v1.8 α</span></div><p>ГБЦ ЦЕХ · Симферополь</p><p class="muted" style="margin-top:6px">Схема базы v1. Данные заказов независимы от версий приложения.</p><p class="muted" style="margin-top:8px">Восстановление из JSON доступно для локальной версии.</p></div></div>';
 }
 function renderPrint(){
  const o=getItem('orders',state.printId);if(!o)return empty('!','Заказ не найден','Вернитесь в список заказов.');
- return '<div class="no-print"><button class="nav-back" data-act="back-order" data-id="'+h(o.id)+'">Карточка заказа</button><div class="section-head"><h2>Акт приёмки</h2></div>'+shareControls('orders',o.id)+'</div><article class="print-paper"><div class="print-head"><div class="print-brand">ГБЦ ЦЕХ</div><div class="muted">Симферополь · ремонт моторных деталей</div></div><h2>Акт приёмки детали '+h(number(o))+'</h2><p style="margin:8px 0 13px">Дата: '+dateLabel(o.acceptedDate)+'</p><div class="sumrow"><span>Клиент / СТО</span><b>'+h(o.client)+'</b></div><div class="sumrow"><span>Телефон</span><b>'+h(o.phone||'—')+'</b></div><div class="sumrow"><span>Автомобиль / двигатель</span><b>'+h([o.car,o.engine].filter(Boolean).join(' · ')||'—')+'</b></div><div class="sumrow"><span>VIN</span><b>'+h(o.vin||'—')+'</b></div><div class="sumrow"><span>Деталь</span><b>'+h(o.detail)+'</b></div><div class="divider"></div><h3>Комплектность и замечания</h3><p style="white-space:pre-wrap">'+h(o.notes||'—')+'</p><h3 style="margin-top:10px">Дефектовка</h3><p style="white-space:pre-wrap">'+h(o.diagnostics||'—')+'</p><h3 style="margin-top:15px">Предварительная смета</h3><table><thead><tr><th>Работа / деталь</th><th>Кол.</th><th>Цена</th><th>Сумма</th></tr></thead><tbody>'+o.lines.map(l=>'<tr><td>'+h(l.name)+'</td><td>'+h(l.quantity)+' шт.</td><td>'+fmt(l.price)+'</td><td>'+fmt(l.quantity*l.price)+'</td></tr>').join('')+'</tbody></table><div class="sumrow"><b>Всего</b><b>'+fmt(C.orderTotal(o))+'</b></div><div class="sumrow"><span>Аванс / оплаты</span><b>'+fmt(C.payments(o))+'</b></div><div class="sumrow"><span>К получению</span><b>'+fmt(C.balance(o))+'</b></div><p class="small" style="margin-top:16px">Срок выдачи: '+dateLabel(o.dueDate)+'. Окончательный перечень работ согласовывается с клиентом.</p><div class="signatures"><div>Принял: ______________</div><div>Сдал: ______________</div></div></article>';
+ return '<div class="no-print"><button class="nav-back" data-act="back-order" data-id="'+h(o.id)+'">Карточка заказа</button><div class="section-head"><h2>Акт приёмки</h2></div>'+shareControls('orders',o.id)+'</div><article class="print-paper"><div class="print-head"><div class="print-brand">ГБЦ ЦЕХ</div><div class="muted">Симферополь · ремонт моторных деталей</div></div><h2>Акт приёмки детали '+h(number(o))+'</h2><p style="margin:8px 0 13px">Дата: '+dateLabel(o.acceptedDate)+'</p><div class="sumrow"><span>Клиент / СТО</span><b>'+h(o.client)+'</b></div><div class="sumrow"><span>Телефон</span><b>'+h(o.phone||'—')+'</b></div><div class="sumrow"><span>Автомобиль / двигатель</span><b>'+h([o.car,o.engine].filter(Boolean).join(' · ')||'—')+'</b></div><div class="sumrow"><span>VIN</span><b>'+h(o.vin||'—')+'</b></div><div class="sumrow"><span>Деталь</span><b>'+h(o.detail)+'</b></div><div class="divider"></div><h3>Комплектность и замечания</h3><p style="white-space:pre-wrap">'+h(o.notes||'—')+'</p><h3 style="margin-top:15px">Предварительная смета</h3><table><thead><tr><th>Работа / деталь</th><th>Кол.</th><th>Цена</th><th>Сумма</th></tr></thead><tbody>'+o.lines.map(l=>'<tr><td>'+h(l.name)+'</td><td>'+h(l.quantity)+' шт.</td><td>'+fmt(l.price)+'</td><td>'+fmt(l.quantity*l.price)+'</td></tr>').join('')+'</tbody></table><div class="sumrow"><b>Всего</b><b>'+fmt(C.orderTotal(o))+'</b></div><div class="sumrow"><span>Аванс / оплаты</span><b>'+fmt(C.payments(o))+'</b></div><div class="sumrow"><span>К получению</span><b>'+fmt(C.balance(o))+'</b></div><p class="small" style="margin-top:16px">Срок выдачи: '+dateLabel(o.dueDate)+'. Окончательный перечень работ согласовывается с клиентом.</p><div class="signatures"><div>Принял: ______________</div><div>Сдал: ______________</div></div></article>';
 }
 function orderTabs(mode){const current=mode===true?'estimates':mode==='clients'?'clients':'orders';return '<div class="order-tabs">'+[['orders','Рабочие заказы'],['estimates','Предварительные'],['clients','Клиенты']].map(([key,label])=>'<button class="chip '+(current===key?'active':'')+'" data-act="nav" data-page="'+key+'">'+label+'</button>').join('')+'</div>';}
 function estimatePill(o){return '<span class="pill '+(o.convertedOrderId||o.status==='Согласован'?'good':o.status==='На согласовании'?'warn':'')+'">'+h(o.convertedOrderId?'Перенесён в заказы':state.converting.has(o.id)?'Преобразуется':o.status)+'</span>';}
@@ -696,12 +739,12 @@ function prepareClientLink(v,ed){
  v.clientId=created.id;return created;
 }
 
-function saveEditor(col,stay=false){
+function saveEditor(col,stay=false,issued=false){
  const ed=state.editor;if(!ed||ed.collection!==col||ed.quickPending)return;
  if(ed.conflict){notify('Сначала разрешите конфликт версий.');return;}
  try{
   let v=clone(ed.value);
-  if(col==='orders'){collectOrder();v=clone(applyWorkStatus(ed.value));if(C.isDone(v)&&!v.completedDate&&(!ed.base||!C.isDone(ed.base)))v.completedDate=C.localDay();v=C.validateOrder(v);}
+  if(col==='orders'){collectOrder();v=clone(applyWorkStatus(ed.value));if(v.status==='Выдан'&&ed.base?.status!=='Выдан'&&ed.draft?.value?.status!=='Выдан'&&!issued)throw Error('Сохраните готовый заказ и выдайте его через кнопку с оплатой.');if(C.isDone(v)&&!v.completedDate&&(!ed.base||!C.isDone(ed.base)))v.completedDate=C.localDay();v=C.validateOrder(v);}
   else if(col==='estimates'){collectEstimate();v=C.validateEstimate(clone(ed.value));}
   else if(col==='priceItems'){collectPrice();v=C.validatePrice(clone(ed.value));}
   else if(col==='clients'){collectClient();v=C.validateClient(clone(ed.value));}
@@ -741,10 +784,10 @@ function saveEditor(col,stay=false){
     const fromEditor=state.page==='orderEdit';state.page='orderView';
     if(state.mode==='local')state.editor={collection:'orders',value:C.materializeChecklist(clone(v)),base:clone(v),changed:false,draft:null,conflict:false};
     else state.editor={...ed,value:v,changed:false,quickPending:{key,revision:v.revision,updatedAt:v.updatedAt}};
-    render();if(fromEditor)window.scrollTo(0,0);return;
+    render();if(fromEditor)window.scrollTo(0,0);return true;
   }
   if(col==='clients')state.clientSearch='';
-  state.editor=null;state.page=col==='orders'?'orders':col==='estimates'?'estimates':col==='priceItems'?'price':col==='clients'?'clients':'finance';render();window.scrollTo(0,0);
+  state.editor=null;state.page=col==='orders'?'orders':col==='estimates'?'estimates':col==='priceItems'?'price':col==='clients'?'clients':'finance';render();window.scrollTo(0,0);return true;
  }catch(e){notify(e.message||'Не удалось сохранить');}
 }
 function openDraft(key){
@@ -803,6 +846,7 @@ function refreshOrdersSearch(){const input=$('#order-search');const pos=input.se
 function refreshPricesSearch(){const input=$('#price-search');const pos=input.selectionStart;const text=input.value;render();const e=$('#price-search');if(e){e.focus();e.setSelectionRange(pos,pos);e.value=text;}}
 document.addEventListener('input',e=>{
  const t=e.target;
+ if(t.id==='issue-amount'){updateIssuePayment(t.value);return;}
  if(state.editor&&['orderEdit','estimateEdit'].includes(state.page)&&t.name==='phone'){state.editor.changed=true;refreshRecordContact();return;}
  if(state.editor&&['orderEdit','estimateEdit'].includes(state.page)&&t.name==='vin'){state.editor.changed=true;refreshRecordVin(t);return;}
  if(state.editor&&['orderEdit','estimateEdit'].includes(state.page)&&['engine','car'].includes(t.name)){state.editor.changed=true;refreshRecordVin();return;}
@@ -817,6 +861,7 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{
  const t=e.target;
+ if(t.id==='issue-amount'){updateIssuePayment(t.value);return;}
  if(state.page==='orderEdit'&&state.editor&&!state.editor.quickPending&&t.name==='status'){state.editor.changed=true;collectOrder();render();return;}
  if(t.dataset?.messengerScope){markMessenger(t.dataset.messengerScope,t.dataset.messengerPhone,t.dataset.messengerChannel,t.value);return;}
  if(state.editor&&['orderEdit','estimateEdit'].includes(state.page)&&t.name==='vin'){state.editor.changed=true;refreshRecordVin(t);return;}
@@ -830,6 +875,7 @@ document.addEventListener('change',e=>{
 });
 document.addEventListener('click',e=>{
  const b=e.target.closest('[data-act]');if(!b||b.disabled)return;const d=b.dataset;
+ if(state.issuePayment&&!['confirm-issue','cancel-issue'].includes(d.act))return;
  switch(d.act){
  case 'nav':go(d.page);break;
  case 'login':bridge?.login();break;
@@ -866,7 +912,9 @@ document.addEventListener('click',e=>{
  case 'cancel-order-edit':{const ed=state.editor;if(ed?.base&&(!ed.changed||confirm('Отменить несохранённые изменения?')))openOrder(ed.base.id);break;}
  case 'edit-order':{if(!state.drafts[idKey('orders',d.id)])openOrder(d.id,null,true);break;}
  case 'quick-add-part':quickPart();break;
- case 'issue-order':{if(state.page==='orderView'&&state.editor.value.status==='Готов'&&confirm('Подтвердить выдачу заказа?')){state.editor.value.status='Выдан';state.editor.changed=true;saveEditor('orders',true);}break;}
+ case 'issue-order':startIssuePayment();break;
+ case 'cancel-issue':cancelIssuePayment();break;
+ case 'confirm-issue':confirmIssuePayment();break;
  case 'filter':state.filter=d.filter;render();break;
  case 'add-service':{collectOrder();const p=getItem('priceItems',$('#service-select').value);if(!p){notify('Сначала выберите услугу');break;}state.editor.value.lines.push({...C.snapshotLine(p),workDone:false});state.editor.changed=true;render();break;}
  case 'add-custom':customDialog(d.kind);break;
@@ -909,7 +957,7 @@ function onEvent(raw){
    return;
  }
  if(e.type==='mode'&&!e.configured){openLocal();return;}
- if(e.type==='account'){
+ if(e.type==='account'){state.issuePayment=null;
    state.mode='cloud';state.account=e.signedIn?{uid:e.uid,email:e.email,name:e.name}:null;
    state.data={orders:[],estimates:[],clients:[],priceItems:[],expenses:[]};state.meta={};state.errors={};state.sending=new Set();state.converting=new Set();state.editor=null;state.clientId=null;state.clientSearch='';state.page='orders';state.drafts=state.account?parseStorage(draftKey(),{}):{};render();return;
  }
@@ -925,7 +973,7 @@ function onEvent(raw){
        else if(d.status==='pending'&&!state.sending.has(k)&&(!item||item.revision<d.value.revision)){d.status='retry';d.message='Не подтверждено сервером; проверьте и повторите';dirty=true;}
      });if(dirty)persistDrafts();
    }
-   if(!finishQuickIfConfirmed()){if(state.page==='orderView'&&state.editor&&!state.editor.changed&&!state.editor.quickPending&&col==='orders'){const fresh=getItem('orders',state.editor.value.id);if(fresh){state.editor.value=C.materializeChecklist(clone(fresh));state.editor.base=clone(fresh);}render();}else if(state.editor)renderHeader();else render();}return;
+   if(!finishQuickIfConfirmed()){if(state.page==='orderView'&&state.editor&&!state.editor.changed&&!state.editor.quickPending&&col==='orders'){const fresh=getItem('orders',state.editor.value.id);if(fresh){if(state.issuePayment&&fresh.revision!==state.issuePayment.revision){state.issuePayment=null;notify('Заказ изменён. Проверьте остаток перед выдачей.');}state.editor.value=C.materializeChecklist(clone(fresh));state.editor.base=clone(fresh);}render();}else if(state.editor)renderHeader();else render();}return;
  }
  if(e.type==='conversionOk'){state.converting.delete(e.id);notify('Рабочий заказ создан');if(!state.editor)render();else renderHeader();return;}
  if(e.type==='conversionError'){state.converting.delete(e.id);notify(e.message);if(!state.editor)render();else renderHeader();return;}
@@ -936,6 +984,7 @@ function onEvent(raw){
  if(e.type==='seedOk'){notify('Стартовый прайс сохранён в облаке');return;}
  if(e.type==='error'||e.type==='notice')notify(e.message);
 }
-window.GBCNative={onEvent,back(){if(state.page==='print')openOrder(state.printId);else if(state.page==='estimatePrint')openEstimate(state.estimateId);else if(state.page==='orderEdit'&&state.editor?.base){if(!state.editor.changed||confirm('Отменить несохранённые изменения?'))openOrder(state.editor.base.id);}else if(state.page==='estimateEdit')go('estimates');else if(['clientView','clientEdit'].includes(state.page))go('clients');else if(state.page!=='orders')go('orders');else if(previewBridge)previewBridge.closeCourse();}};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&state.issuePayment)cancelIssuePayment();});
+window.GBCNative={onEvent,back(){if(state.issuePayment){cancelIssuePayment();return;}if(state.page==='print')openOrder(state.printId);else if(state.page==='estimatePrint')openEstimate(state.estimateId);else if(state.page==='orderEdit'&&state.editor?.base){if(!state.editor.changed||confirm('Отменить несохранённые изменения?'))openOrder(state.editor.base.id);}else if(state.page==='estimateEdit')go('estimates');else if(['clientView','clientEdit'].includes(state.page))go('clients');else if(state.page!=='orders')go('orders');else if(previewBridge)previewBridge.closeCourse();}};
 if(bridge){render();bridge.ready();}else openLocal();
 })();

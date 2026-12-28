@@ -47,6 +47,7 @@ function env(cloud){
  mark:(scope,phone,channel,status)=>handlers.change({target:{dataset:{messengerScope:scope,messengerPhone:phone,messengerChannel:channel},value:status}}),
  getField:name=>fields.find(x=>x.name===name)?.value,
  setLine:(i,key,value)=>{const f=fields.find(x=>x.dataset.line===String(i)&&x.dataset.field===key);assert.ok(f,'missing line field '+key);f.value=String(value);handlers.input({target:f});},
+ setMoney:(k,i,key,value)=>{const f=fields.find(x=>x.dataset.moneykind===k&&x.dataset.i===String(i)&&x.dataset.field===key);assert.ok(f,'missing payment field '+key);f.value=String(value);handlers.input({target:f});},
  inputId:(id,value)=>{const f=map[id];assert.ok(f,id);f.value=String(value);handlers.input({target:f});},
  changeId:(id,value)=>{const f=map[id];assert.ok(f,id);f.value=String(value);handlers.change({target:f});},
  choose:(id,value)=>{assert.ok(map[id],id);map[id].value=String(value);},
@@ -121,7 +122,7 @@ console.log('PASS: simulated UI events, create order, edit price, preserve old e
 a=env(false);a.click('nav',{page:'orders'});a.click('new-order');a.set('client','Финансовый заказ');
 a.set('acceptedDate','2025-03-01');a.choose('service-select','pressure');a.click('add-service');a.setLine(0,'price',10000);
 a.click('add-custom',{kind:'part'});a.setLine(1,'name','Втулки');a.setLine(1,'price',500);
-a.setLine(1,'quantity',16);a.setLine(1,'purchasePrice',375);a.setLine(1,'purchasePaidDate','2025-03-05');
+a.setLine(1,'quantity',16);a.setLine(1,'purchasePrice',375);
 a.set('status','В работе');a.click('toggle-work',{i:'0'});a.set('completedDate','2025-03-10');
 a.click('save-order');
 const finalOrder=local().orders.find(x=>x.client==='Финансовый заказ');
@@ -148,7 +149,7 @@ assert.match(a.rendered(),/Клиент Библиотека/);assert.doesNotMat
 a.click('client-view',{id:contact.id});assert.match(a.rendered(),/Nissan Terrano/);assert.match(a.rendered(),/BMW X5/);
 a.click('client-new-order',{id:contact.id});a.choose('client-vehicle','1');a.click('use-client-car');
 a.choose('client-phone','8 904 111-22-33');a.click('use-client-phone');
-a.choose('service-select','pressure');a.click('add-service');a.set('status','Выдан');a.click('save-order');
+a.choose('service-select','pressure');a.click('add-service');a.click('save-order');a.click('toggle-work',{i:'0'});a.click('issue-order');a.inputId('issue-amount','0');a.click('confirm-issue');
 let linkedOrder=local().orders.filter(o=>o.clientId===contact.id).at(-1);
 assert.equal(linkedOrder.car,'BMW X5');assert.equal(linkedOrder.engine,'M57');assert.equal(linkedOrder.phone,'8 904 111-22-33');assert.equal(linkedOrder.status,'Выдан');
 a.click('nav',{page:'clients'});a.click('client-view',{id:contact.id});
@@ -261,11 +262,11 @@ console.log('PASS: order/estimate handset, number changes and multiple phones, n
 a=env(false);a.click('nav',{page:'orders'});a.click('new-order');a.set('client','Компактный контроль');a.set('phone','+79785551111');
 a.click('add-custom',{kind:'work'});a.setLine(0,'name','Моя работа');a.setLine(0,'price',2000);
 a.click('add-custom',{kind:'part'});a.setLine(1,'name','Материал');a.setLine(1,'quantity',2);a.setLine(1,'purchasePrice',100);a.setLine(1,'price',180);
-assert.equal(a.map['order-profit'].textContent.replace(/\s/g,''),'2160₽');
+assert.equal(a.map['order-margin'].textContent.replace(/\s/g,''),'160₽');
 a.click('save-order');const compact=local().orders.at(-1);
 assert.equal(compact.status,'Принят');assert.equal(compact.lines[0].unit,'шт.');assert.equal(compact.lines[1].unit,'шт.');
 assert.match(a.rendered(),/compact-order/);assert.doesNotMatch(a.rendered(),/id="order-form"|data-line=|messenger-fields|check-messenger/);
-assert.match(a.rendered(),/1 шт\./);assert.match(a.rendered(),/2 шт\./);assert.match(a.rendered(),/Себестоимость запчастей/);assert.match(a.rendered(),/Расчётная прибыль/);
+assert.match(a.rendered(),/1 шт\./);assert.match(a.rendered(),/2 шт\./);assert.match(a.rendered(),/Себестоимость запчастей/);assert.doesNotMatch(a.rendered(),/Расчётная прибыль|Прибыль до общих расходов|Виктор 50%/);
 a.click('toggle-work',{i:'0'});assert.equal(local().orders.at(-1).status,'Готов');assert.match(a.rendered(),/Выдать заказ/);assert.doesNotMatch(a.rendered(),/id="order-form"/);
 a.click('toggle-work',{i:'0'});assert.equal(local().orders.at(-1).status,'В работе');
 a.click('edit-order',{id:compact.id});assert.match(a.rendered(),/id="order-form"/);a.click('cancel-order-edit');assert.match(a.rendered(),/compact-order/);
@@ -288,3 +289,32 @@ a.event({type:'backupImport',payload:copy});assert.equal(local().orders.length,o
 assert.equal(local().counter,Math.max(...remembered.orders.map(x=>x.number)));
 a.event({type:'backupImport',payload:'{"schemaVersion":1,"mode":"local","orders":[]}'});assert.equal(local().orders.length,orderCount);
 console.log('PASS: local JSON restore, preserved numbers, invalid backup rejected.');
+
+// Issuance records the actual receipt once, after confirmation, with a remaining debt.
+a=env(false);a.click('nav',{page:'orders'});a.click('new-order');a.set('client','Выдача тест');
+a.click('add-custom',{kind:'work'});a.setLine(0,'name','Работа');a.setLine(0,'price',4000);
+a.click('add-custom',{kind:'part'});a.setLine(1,'name','Запчасть');a.setLine(1,'price',1000);a.setLine(1,'purchasePrice',600);
+a.click('add-money',{kind:'payments'});a.setMoney('payments',0,'amount',1000);a.setMoney('payments',0,'note','Аванс');
+assert.doesNotMatch(a.rendered(),/data-field="purchasePaidDate"|name="diagnostics"|id="order-profit"/);
+a.click('save-order');a.click('toggle-work',{i:'0'});const readyForIssue=local().orders.at(-1);
+assert.equal(readyForIssue.status,'Готов');assert.equal(readyForIssue.payments[0].amount,1000);
+a.click('issue-order');assert.match(a.rendered(),/role="dialog"/);assert.equal(a.map['issue-amount'].value,'4000');
+a.click('cancel-issue');assert.equal(local().orders.at(-1).status,'Готов');assert.equal(local().orders.at(-1).payments.length,1);
+a.click('issue-order');a.inputId('issue-amount','-5');assert.equal(a.map['issue-confirm'].disabled,true);a.click('confirm-issue');assert.equal(local().orders.at(-1).status,'Готов');
+a.inputId('issue-amount','2000');assert.match(a.map['issue-remaining'].textContent,/Остаток долга/);a.click('confirm-issue');
+let issuedOrder=local().orders.at(-1);
+assert.equal(issuedOrder.status,'Выдан');assert.equal(issuedOrder.payments.length,2);assert.equal(issuedOrder.payments[1].amount,2000);assert.equal(issuedOrder.payments[1].note,'Оплата при выдаче');
+assert.equal(issuedOrder.payments.reduce((sum,p)=>sum+p.amount,0),3000);
+assert.equal(issuedOrder.completedDate,readyForIssue.completedDate);assert.doesNotMatch(a.rendered(),/role="dialog"|data-act="issue-order"/);
+a.click('confirm-issue');assert.equal(local().orders.at(-1).payments.length,2);
+a.click('edit-order',{id:issuedOrder.id});assert.equal(a.getField('status'),'Выдан');a.click('save-order');assert.equal(local().orders.at(-1).payments.length,2);
+// The cloud write also includes both state and payment in one request.
+b=env(true);b.event({type:'account',signedIn:true,uid:'issue-test'});
+for(const col of ['orders','estimates','clients','expenses','priceItems'])b.event({type:'snapshot',collection:col,items:col==='orders'?[readyForIssue]:col==='priceItems'?local().priceItems:col==='clients'?local().clients:[],fromCache:false,pending:false});
+b.click('open-order',{id:readyForIssue.id});b.click('issue-order');assert.equal(b.map['issue-amount'].value,'4000');b.click('confirm-issue');
+const issueRequests=b.calls.filter(c=>c[0]==='save');assert.equal(issueRequests.length,1);
+const cloudIssued=JSON.parse(issueRequests[0][3]);assert.equal(cloudIssued.status,'Выдан');assert.equal(cloudIssued.payments.length,2);assert.equal(cloudIssued.payments[1].amount,4000);
+b.click('confirm-issue');assert.equal(b.calls.filter(c=>c[0]==='save').length,1);
+b.event({type:'snapshot',collection:'orders',items:[cloudIssued],fromCache:false,pending:false});b.event({type:'writeOk',collection:'orders',id:cloudIssued.id,number:cloudIssued.number});
+assert.doesNotMatch(b.rendered(),/data-act="issue-order"|role="dialog"/);
+console.log('PASS: issue payment modal, advance, partial settlement, invalid input, cancel, one atomic local/cloud write.');
