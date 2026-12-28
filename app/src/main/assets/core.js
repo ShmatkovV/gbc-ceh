@@ -21,7 +21,7 @@ const title=(s,label='Наименование')=>{s=String(s??'').trim();if(!s)
 const fresh=(id=uid())=>({id,schemaVersion:SCHEMA,revision:1,createdAt:timestamp(),updatedAt:timestamp()});
 const evolve=(prev,data)=>({...data,id:prev.id,schemaVersion:prev.schemaVersion||SCHEMA,revision:prev.revision+1,createdAt:prev.createdAt,updatedAt:timestamp()});
 const defaultPrices=()=>CATALOG.map(([id,name,unit,price,category])=>({...fresh(id),name,unit,price,category,active:true}));
-const snapshotLine=(price,qty=1)=>({id:uid(),kind:'work',serviceId:price.id||null,name:title(price.name),unit:price.unit||'шт.',quantity:integer(qty,'Количество',10000),price:integer(price.price)});
+const snapshotLine=(price,qty=1)=>({id:uid(),kind:'work',serviceId:price.id||null,name:title(price.name),unit:'шт.',quantity:integer(qty,'Количество',10000),price:integer(price.price)});
 const totalLines=(lines=[])=>lines.reduce((s,l)=>s+integer(l.price)*integer(l.quantity,'Количество',10000),0);
 const payments=(o)=> (o.payments||[]).reduce((s,p)=>s+integer(p.amount),0);
 const directCosts=(o)=> (o.costs||[]).reduce((s,p)=>s+integer(p.amount),0);
@@ -53,10 +53,11 @@ function reconcileWorkStatus(order,today=localDay()){
  return order;
 }
 function toggleWork(order,index,today=localDay()){
- if(!['В работе','Готов'].includes(order.status))throw Error('Отметки доступны в работе или до выдачи готового заказа');
+ if(['Выдан','Отменён'].includes(order.status))throw Error('Заказ закрыт');
  let v=materializeChecklist(order);
  const l=v.lines[index];if(!l||lineKind(l)!=='work')throw Error('Отмечать можно только работу');
  l.workDone=!l.workDone;
+ if(v.status!=='Готов')v.status='В работе';
  return reconcileWorkStatus(v,today);
 }
 
@@ -64,7 +65,7 @@ const validDate=d=>{if(typeof d!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d))retur
 const inPeriod=(d,from='',to='')=>validDate(d)&&(!from||d>=from)&&(!to||d<=to);
 function validateLine(l){
  const kind=lineKind(l);
- const v={...l,kind,name:title(l.name),unit:title(l.unit||'шт.'),quantity:integer(l.quantity,'Количество',10000),price:integer(l.price)};
+ const v={...l,kind,name:title(l.name),unit:'шт.',quantity:integer(l.quantity,'Количество',10000),price:integer(l.price)};
  if(kind==='part'){
    v.purchasePrice=l.purchasePrice===null||l.purchasePrice===undefined||l.purchasePrice===''?null:integer(l.purchasePrice,'Закупочная цена');
    v.purchasePaidDate=String(l.purchasePaidDate||'');

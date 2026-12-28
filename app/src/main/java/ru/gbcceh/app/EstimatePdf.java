@@ -22,6 +22,7 @@ final class EstimatePdf {
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Typeface regular,bold;
     private final JSONObject order;
+    private final boolean working;
     private final List<JSONObject> works=new ArrayList<>(), parts=new ArrayList<>();
     private PdfDocument document;
     private PdfDocument.Page page;
@@ -31,6 +32,7 @@ final class EstimatePdf {
 
     private EstimatePdf(Context context, JSONObject source) throws Exception {
         this.order=source;
+        working="order".equals(source.optString("documentType"));
         regular=Typeface.createFromAsset(context.getAssets(),"fonts/OpenSans-Regular.ttf");
         bold=Typeface.createFromAsset(context.getAssets(),"fonts/OpenSans-Bold.ttf");
         if(source.optLong("number",0)<=0)throw new IllegalArgumentException("Нет номера");
@@ -56,7 +58,7 @@ final class EstimatePdf {
         }finally{doc.close();}
     }
     static String filename(JSONObject data){
-        return String.format(Locale.US,"ГБЦ_ЦЕХ_Предварительный_П-%03d.pdf",data.optLong("number",0));
+        return String.format(Locale.US,"order".equals(data.optString("documentType"))?"ГБЦ_ЦЕХ_Заказ-%04d.pdf":"ГБЦ_ЦЕХ_Предварительный_П-%03d.pdf",data.optLong("number",0));
     }
     private void style(float size,boolean strong,int color){
         p.setTextSize(size);p.setTypeface(strong?bold:regular);p.setColor(color);p.setTextAlign(Paint.Align.LEFT);p.setStyle(Paint.Style.FILL);
@@ -95,7 +97,7 @@ final class EstimatePdf {
         return result;
     }
     private void section(String title){rect(LEFT,y,3,16,RED);text(LEFT+9,y+12,title,11,true,DARK);y+=23;}
-    private String no(){return String.format(Locale.US,"№ П-%03d",order.optLong("number",0));}
+    private String no(){return String.format(Locale.US,working?"№ %04d":"№ П-%03d",order.optLong("number",0));}
     private String date(){String d=order.optString("acceptedDate");return d.matches("\\d{4}-\\d{2}-\\d{2}")?d.substring(8,10)+"."+d.substring(5,7)+"."+d.substring(0,4):d;}
     private static String num(long n){return String.format(Locale.US,"%,d",n).replace(',',' ');}
     private static long lineTotal(JSONObject l){return l.optLong("quantity")*l.optLong("price");}
@@ -110,14 +112,14 @@ final class EstimatePdf {
             text(RIGHT,45,"г. Симферополь, ул. Киевская, 4Н",9,false,GRAY,true);
             text(RIGHT,63,"+7 (978) 554-68-16",12,true,DARK,true);
             rule(88,DARK);
-            text(LEFT,116,"ПРЕДВАРИТЕЛЬНЫЙ ЗАКАЗ-НАРЯД",18,true,DARK);
+            text(LEFT,116,working?"ЗАКАЗ-НАРЯД":"ПРЕДВАРИТЕЛЬНЫЙ ЗАКАЗ-НАРЯД",18,true,DARK);
             text(LEFT,137,no()+"  ·  "+date(),10,false,GRAY);
-            text(RIGHT,137,"Для согласования с клиентом",9,true,RED,true);
+            text(RIGHT,137,working?order.optString("status",""):"Для согласования с клиентом",9,true,RED,true);
             y=157;
         }else{
             text(LEFT,47,"ГБЦ ЦЕХ",16,true,DARK);
             text(RIGHT,47,no()+"  ·  "+date(),10,false,GRAY,true);
-            text(LEFT,67,"ПРЕДВАРИТЕЛЬНЫЙ ЗАКАЗ-НАРЯД",12,true,DARK);
+            text(LEFT,67,working?"ЗАКАЗ-НАРЯД":"ПРЕДВАРИТЕЛЬНЫЙ ЗАКАЗ-НАРЯД",12,true,DARK);
             rule(78,DARK);y=94;
         }
     }
@@ -131,9 +133,9 @@ final class EstimatePdf {
     private void layout(){
         pageNo=0;startPage(true);
         section("КЛИЕНТ И ДЕТАЛЬ");
-        String[][] labels={{"Клиент","client"},{"Телефон","phone"},{"Автомобиль","car"},{"Двигатель / маркировка","engine"},{"Деталь","detail"},{"VIN","vin"}};
+        String[][] labels={{"Клиент","client"},{"Телефон","phone"},{"Автомобиль","car"},{"Двигатель / маркировка","engine"},{"Деталь","detail"},{"VIN","vin"},{"Срок выдачи","dueDate"}};
         List<String[]> vals=new ArrayList<>();
-        for(String[] pair:labels){String value=order.optString(pair[1],"").trim();if(!value.isEmpty())vals.add(new String[]{pair[0],value});}
+        for(String[] pair:labels){String value=order.optString(pair[1],"").trim();if(pair[1].equals("dueDate")&&value.matches("\\d{4}-\\d{2}-\\d{2}"))value=value.substring(8,10)+"."+value.substring(5,7)+"."+value.substring(0,4);if(!value.isEmpty())vals.add(new String[]{pair[0],value});}
         for(int i=0;i<vals.size();i+=2){
             List<String> a=wrap(vals.get(i)[1],246,11,true);
             List<String> b=i+1<vals.size()?wrap(vals.get(i+1)[1],246,11,true):new ArrayList<>();
@@ -155,21 +157,21 @@ final class EstimatePdf {
         if(!works.isEmpty()){text(LEFT,y+13,"Стоимость работ",10,false,GRAY);text(RIGHT,y+13,num(total(works))+" руб.",10,true,DARK,true);y+=20;}
         if(!parts.isEmpty()){text(LEFT,y+13,"Запчасти и материалы",10,false,GRAY);text(RIGHT,y+13,num(total(parts))+" руб.",10,true,DARK,true);y+=20;}
         y+=5;rect(LEFT,y,RIGHT-LEFT,42,DARK);
-        text(LEFT+12,y+26,"ПРЕДВАРИТЕЛЬНАЯ СТОИМОСТЬ",11,true,Color.WHITE);
+        text(LEFT+12,y+26,working?"ИТОГО КЛИЕНТУ":"ПРЕДВАРИТЕЛЬНАЯ СТОИМОСТЬ",11,true,Color.WHITE);
         fitRight(RIGHT-12,y+28,num(total(works)+total(parts))+" руб.",21,true,Color.WHITE,195);
         y+=55;
+        if(working){long paid=Math.max(0,order.optLong("paid",0)),balance=total(works)+total(parts)-paid;space(45);text(LEFT,y+13,"Аванс / оплаты",10,false,GRAY);text(RIGHT,y+13,num(paid)+" руб.",10,true,DARK,true);y+=20;text(LEFT,y+13,balance<0?"Переплата":"К получению",10,false,GRAY);text(RIGHT,y+13,num(Math.abs(balance))+" руб.",10,true,DARK,true);y+=25;}
         space(43);section("ПРИМЕЧАНИЯ");
         String notes=order.optString("notes","").trim();
         if(!notes.isEmpty()){note(notes);y+=4;}
-        note("Окончательный перечень работ и стоимость уточняются после дефектовки.");y+=3;
-        note("Дополнительные работы выполняются после согласования с клиентом.");
+        if(!working){note("Окончательный перечень работ и стоимость уточняются после дефектовки.");y+=3;note("Дополнительные работы выполняются после согласования с клиентом.");}
         finishPage();
     }
     private void note(String s){for(String l:wrap(s,RIGHT-LEFT,9,false)){space(12);text(LEFT,y+9,l,9,false,GRAY);y+=12;}}
     private void header(String title){
         section(title);rect(LEFT,y,RIGHT-LEFT,25,PALE);
         text(LEFT+10,y+16,"№",8,true,GRAY);text(LEFT+35,y+16,"Наименование",9,true,GRAY);
-        text(RIGHT-150,y+16,"Кол-во",9,true,GRAY,true);
+        text(RIGHT-150,y+16,"Кол-во, шт.",8,true,GRAY,true);
         text(RIGHT-80,y+16,"Цена, руб.",9,true,GRAY,true);
         text(RIGHT-10,y+16,"Сумма, руб.",9,true,GRAY,true);
         y+=25;

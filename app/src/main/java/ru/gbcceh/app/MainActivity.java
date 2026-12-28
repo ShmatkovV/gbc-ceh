@@ -65,6 +65,7 @@ public final class MainActivity extends Activity {
     private static final String APP_URL = "https://appassets.androidplatform.net/assets/index.html";
     private static final int EXPORT_JSON = 801;
     private static final int EXPORT_PDF = 802;
+    private static final int IMPORT_JSON = 803;
     private static final String[] COLLECTIONS = {"orders", "estimates", "clients", "priceItems", "expenses"};
     private final List<ListenerRegistration> listeners = new ArrayList<>();
     private WebView web;
@@ -355,9 +356,11 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void createEstimatePdf(String payload,String target){
+    private void createEstimatePdf(String payload,String target){createDocumentPdf(payload,target,"");}
+    private void createDocumentPdf(String payload,String target,String recipient){
         if(pdfBusy||exportPdfFile!=null){error("Дождитесь завершения сохранения PDF.");return;}
-        if(!"save".equals(target)&&!"telegram".equals(target)&&!"max".equals(target)&&!"share".equals(target))return;
+        if(!"save".equals(target)&&!"telegram".equals(target)&&!"max".equals(target)&&!"share".equals(target)&&!"manager".equals(target))return;
+        if("manager".equals(target)&&(recipient==null||!recipient.matches("\\+?[0-9]{7,15}"))){error("Укажите телефон менеджера.");return;}
         pdfBusy=true;
         new Thread(()->{
             File file=null;
@@ -377,7 +380,7 @@ public final class MainActivity extends Activity {
                 runOnUiThread(()->{
                     pdfBusy=false;
                     if(isFinishing()||isDestroyed()){readyFile.delete();return;}
-                    if("save".equals(target))savePdf(readyFile);else sharePdf(readyFile,target);
+                    if("save".equals(target))savePdf(readyFile);else sharePdf(readyFile,target,recipient);
                 });
             }catch(Exception e){
                 if(file!=null)file.delete();
@@ -392,7 +395,7 @@ public final class MainActivity extends Activity {
         intent.putExtra(Intent.EXTRA_TITLE,file.getName());
         try{startActivityForResult(intent,EXPORT_PDF);}catch(Exception e){exportPdfFile=null;file.delete();error("Не удалось открыть сохранение PDF.");}
     }
-    private void sharePdf(File file,String target){
+    private void sharePdf(File file,String target,String recipient){
         try{
             Uri uri=FileProvider.getUriForFile(this,getPackageName()+".pdfprovider",file);
             Intent send=new Intent(Intent.ACTION_SEND);
@@ -410,14 +413,21 @@ public final class MainActivity extends Activity {
                         (pkg.equals("ru.oneme.app"));
                     if(preferred)matches.add(info);
                 }
-                if(matches.size()==1){
+                if(matches.size()==1||("manager".equals(target)&&!matches.isEmpty())){
                     send.setPackage(matches.get(0).activityInfo.packageName);
+                    if("manager".equals(target)){
+                        ClipboardManager clipboard=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+                        if(clipboard!=null){ClipData clip=ClipData.newPlainText("Менеджер",recipient);if(Build.VERSION.SDK_INT>=33){PersistableBundle flags=new PersistableBundle();flags.putBoolean("android.content.extra.IS_SENSITIVE",true);clip.getDescription().setExtras(flags);}clipboard.setPrimaryClip(clip);}
+                        Toast.makeText(this,"Номер менеджера скопирован. Выберите его чат в MAX.",Toast.LENGTH_LONG).show();
+                    }
                     startActivity(send);return;
                 }
+                if("manager".equals(target)){error("MAX не найден среди приложений для PDF. Сохраните PDF и отправьте менеджеру вручную.");return;}
                 if(matches.isEmpty())Toast.makeText(this,"Мессенджер не найден среди приложений для PDF. Выберите получателя вручную.",Toast.LENGTH_LONG).show();
             }
-            startActivity(Intent.createChooser(send,"Отправить предварительный заказ-наряд"));
+            startActivity(Intent.createChooser(send,"Поделиться заказ-нарядом"));
         }catch(Exception e){
+            if("manager".equals(target)){error("Не удалось открыть MAX. Сохраните PDF и отправьте менеджеру вручную.");return;}
             // A messenger may be uninstalled or disabled after resolution.
             try{
                 Uri uri=FileProvider.getUriForFile(this,getPackageName()+".pdfprovider",file);
@@ -436,8 +446,21 @@ public final class MainActivity extends Activity {
         intent.putExtra(Intent.EXTRA_TITLE,"GBC_CEH_backup_"+System.currentTimeMillis()+".json");
         try { startActivityForResult(intent,EXPORT_JSON); }catch(Exception e){error("Не удалось открыть сохранение файла.");}
     }
+    private void importBackup(){
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE);
+        try{startActivityForResult(intent,IMPORT_JSON);}catch(Exception e){error("Не удалось открыть файл копии.");}
+    }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data) {
         super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==IMPORT_JSON){
+            if(resultCode==RESULT_OK&&data!=null&&data.getData()!=null){
+                try(java.io.InputStream in=getContentResolver().openInputStream(data.getData());ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                    if(in==null)throw new IllegalStateException();
+                    byte[] buf=new byte[16384];int n;while((n=in.read(buf))!=-1){if(out.size()+n>10000000)throw new IllegalArgumentException();out.write(buf,0,n);}
+                    emit(json("type","backupImport","payload",new String(out.toByteArray(),StandardCharsets.UTF_8)));
+                }catch(Exception e){error("Не удалось прочитать JSON (не более 10 МБ).");}
+            }return;
+        }
         if(requestCode==EXPORT_PDF) {
             File file=exportPdfFile;exportPdfFile=null;
             if(file!=null){
@@ -557,8 +580,10 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void dialPhone(String number){runOnUiThread(()->MainActivity.this.dialPhone(number));}
         @JavascriptInterface public void requestMessengerIcons(){runOnUiThread(()->emitMessengerIcons());}
         @JavascriptInterface public void checkMessenger(String channel,String phone){runOnUiThread(()->MainActivity.this.checkMessenger(channel,phone));}
+        @JavascriptInterface public void documentPdf(String payload,String target,String recipient){runOnUiThread(()->createDocumentPdf(payload,target,recipient));}
         @JavascriptInterface public void estimatePdf(String payload,String target){runOnUiThread(()->createEstimatePdf(payload,target));}
         @JavascriptInterface public void convertEstimate(String id,long revision,String payload){runOnUiThread(()->MainActivity.this.convertEstimate(id,revision,payload));}
+        @JavascriptInterface public void importBackup(){runOnUiThread(()->MainActivity.this.importBackup());}
         @JavascriptInterface public void exportBackup(String payload){runOnUiThread(()->export(payload));}
     }
     @Override public void onBackPressed(){if(web!=null)web.evaluateJavascript("window.GBCNative && window.GBCNative.back()",null);else super.onBackPressed();}

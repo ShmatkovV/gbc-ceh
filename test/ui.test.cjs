@@ -37,7 +37,7 @@ function env(cloud){
  const calls=[],prompts=[];
  const ctx={document,localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)},Intl,Date,JSON,console,Math,crypto:require('node:crypto').webcrypto,confirm:()=>true,prompt:()=>prompts.length?prompts.shift():null,setTimeout:()=>1,clearTimeout(){},Blob,URL,location:{href:""},window:null,scrollTo(){},print(){}};
  ctx.window=ctx;ctx.globalThis=ctx;
- if(cloud)ctx.GBCBridge={ready(){calls.push(['ready']);},saveEntity(...v){calls.push(['save',...v]);},login(){},logout(){},seedPrices(){},printOrder(){},exportBackup(){},estimatePdf(...v){calls.push(['pdf',...v]);},convertEstimate(...v){calls.push(['convert',...v]);},checkMessenger(...v){calls.push(['check-messenger',...v]);},dialPhone(...v){calls.push(['dial',...v]);}};
+ if(cloud)ctx.GBCBridge={ready(){calls.push(['ready']);},saveEntity(...v){calls.push(['save',...v]);},login(){},logout(){},seedPrices(){},printOrder(){},exportBackup(){},estimatePdf(...v){calls.push(['pdf',...v]);},documentPdf(...v){calls.push(['pdf',...v]);},convertEstimate(...v){calls.push(['convert',...v]);},checkMessenger(...v){calls.push(['check-messenger',...v]);},dialPhone(...v){calls.push(['dial',...v]);}};
  vm.createContext(ctx);vm.runInContext(code,ctx);
  return {ctx,map,calls,rendered:()=>map.main.innerHTML,
  click:(act,data={})=>handlers.click({target:{closest:()=>({dataset:{act,...data}})}}),
@@ -84,14 +84,14 @@ assert.doesNotMatch(b.rendered(),/Облачный тест/);
 a=env(false);a.click('nav',{page:'estimates'});a.click('new-estimate');
 a.set('client','Клиент для сметы');a.set('car','Hyundai Solaris');a.set('engine','G4FC');
 a.choose('estimate-service-select','pressure');a.click('estimate-add-service');
-a.promptWith('Комплект колпачков','1','1800');a.click('estimate-custom',{kind:'part'});
+a.click('estimate-custom',{kind:'part'});a.setLine(1,'name','Комплект колпачков');a.setLine(1,'price',1800);
 a.setLine(1,'purchasePrice',1573);a.set('notes','Согласовать после дефектовки');a.click('save-estimate');
 let est=local().estimates[0];
 assert.equal(est.number,1);assert.equal(local().orders.length,2);
 assert.equal(est.lines.length,2);assert.equal(est.lines[0].price,2800);assert.equal(est.lines[1].kind,'part');assert.equal(est.lines[1].purchasePrice,1573);
 a=env(false);a.click('nav',{page:'estimates'});assert.match(a.rendered(),/Клиент для сметы/);
 a.click('open-estimate',{id:est.id});a.click('print-estimate');assert.match(a.rendered(),/ПРЕДВАРИТЕЛЬНЫЙ ЗАКАЗ-НАРЯД/);
-assert.match(a.rendered(),/Отправить в MAX/);assert.match(a.rendered(),/Отправить в Telegram/);
+assert.match(a.rendered(),/Поделиться/);a.click('share-menu',{kind:'estimates',id:est.id});assert.match(a.rendered(),/data-target="max"/);assert.match(a.rendered(),/data-target="telegram"/);
 assert.match(a.rendered(),/ЗАПЧАСТИ И РАСХОДНЫЕ МАТЕРИАЛЫ/);
 assert.doesNotMatch(a.rendered(),/purchasePrice|Закупка|1[\s\u00a0]573/);assert.doesNotMatch(a.rendered(),/VIN/);assert.doesNotMatch(a.rendered(),/Аванс/);
 a.click('open-estimate',{id:est.id});a.set('status','Согласован');a.click('save-estimate');
@@ -120,7 +120,7 @@ console.log('PASS: simulated UI events, create order, edit price, preserve old e
 // Real UI paths: standalone order part, purchase price, completion, periods and forecast.
 a=env(false);a.click('nav',{page:'orders'});a.click('new-order');a.set('client','Финансовый заказ');
 a.set('acceptedDate','2025-03-01');a.choose('service-select','pressure');a.click('add-service');a.setLine(0,'price',10000);
-a.promptWith('Втулки','шт.','500');a.click('add-custom',{kind:'part'});
+a.click('add-custom',{kind:'part'});a.setLine(1,'name','Втулки');a.setLine(1,'price',500);
 a.setLine(1,'quantity',16);a.setLine(1,'purchasePrice',375);a.setLine(1,'purchasePaidDate','2025-03-05');
 a.set('status','В работе');a.click('toggle-work',{i:'0'});a.set('completedDate','2025-03-10');
 a.click('save-order');
@@ -189,28 +189,20 @@ a.set('vin','x1234567890123456');assert.equal(a.getField('vin'),'X12345678901234
 assert.equal(a.getField('engine'),'TD27T');assert.equal(a.getField('car'),'Nissan Terrano');
 a.set('vin','Z1234567890123456');assert.equal(a.getField('engine'),'');assert.equal(a.getField('car'),'');
 a.set('engine','Установлен другой мотор');a.set('vin','X1234567890123456');assert.equal(a.getField('engine'),'Установлен другой мотор');
-a.set('phone','+7 901 555-44-33');a.mark('record','+7 901 555-44-33','max','yes');a.mark('record','+7 901 555-44-33','telegram','not_found');a.click('save-order');
+a.set('phone','+7 901 555-44-33');assert.doesNotMatch(a.map['record-messengers'].innerHTML,/messenger-scope|check-messenger/);a.click('save-order');
 const smart=local().orders.at(-1),smartClient=local().clients.find(x=>x.id===smart.clientId);
 assert.equal(smart.engine,'Установлен другой мотор');
-assert.equal(smart.messengers.length,1);assert.equal(smart.messengers[0].max.status,'yes');assert.equal(smart.messengers[0].telegram.status,'not_found');
-assert.equal(smartClient.messengers[0].max.status,'yes');
-a=env(false);a.click('nav',{page:'clients'});a.click('client-view',{id:smartClient.id});assert.match(a.rendered(),/MAX — подтверждён/);assert.doesNotMatch(a.rendered(),/Telegram — подтверждён/);
-a.click('edit-client',{id:smartClient.id});a.mark('client','+7 901 555-44-33','telegram','yes');a.click('save-client');
-a.click('client-view',{id:smartClient.id});assert.match(a.rendered(),/Telegram — подтверждён/);
-a.click('client-new-estimate',{id:smartClient.id});assert.match(a.rendered(),/Telegram — подтверждён/);
+assert.equal(smart.messengers.length,0);
+a=env(false);a.click('nav',{page:'clients'});a.click('client-view',{id:smartClient.id});assert.doesNotMatch(a.rendered(),/check-messenger|messenger-badges/);
+a.click('client-new-estimate',{id:smartClient.id});assert.doesNotMatch(a.rendered(),/messenger-scope|check-messenger/);
 a.choose('estimate-service-select','pressure');a.click('estimate-add-service');a.click('save-estimate');const smartQuote=local().estimates.at(-1);
-a.click('open-estimate',{id:smartQuote.id});a.click('print-estimate');assert.doesNotMatch(a.rendered(),/MAX — подтверждён|Telegram — подтверждён|messenger-badges/);
-b=env(true);b.event({type:'account',signedIn:true,uid:'smart-phone'});
-for(const col of ['orders','estimates','clients','expenses','priceItems'])b.event({type:'snapshot',collection:col,items:col==='clients'?[smartClient]:col==='priceItems'?local().priceItems:[],fromCache:false,pending:false});
-b.click('nav',{page:'clients'});b.click('client-view',{id:smartClient.id});b.click('check-messenger',{channel:'telegram',phone:'79015554433'});
-b.click('check-messenger',{channel:'max',phone:'79015554433'});
-assert.deepEqual(b.calls.filter(c=>c[0]==='check-messenger'),[['check-messenger','telegram','79015554433'],['check-messenger','max','79015554433']]);
-console.log('PASS: VIN autofill, stale clearing/manual preservation, per-number saved badges, repeat client and explicit messenger launches.');
+a.click('open-estimate',{id:smartQuote.id});a.click('print-estimate');assert.doesNotMatch(a.rendered(),/check-messenger|messenger-badges/);
+console.log('PASS: VIN autofill, stale clearing/manual preservation, no redundant messenger controls.');
 
 // Order work flags are persisted after tapping, do not affect parts, and reopen on undo/quantity change.
 a=env(false);a.click('nav',{page:'orders'});a.click('new-order');a.set('client','Контроль работ');
 a.choose('service-select','pressure');a.click('add-service');a.choose('service-select','wash');a.click('add-service');
-a.promptWith('Запчасть','шт.','1500');a.click('add-custom',{kind:'part'});a.setLine(2,'purchasePrice',1000);
+a.click('add-custom',{kind:'part'});a.setLine(2,'name','Запчасть');a.setLine(2,'price',1500);a.setLine(2,'purchasePrice',1000);
 a.set('status','В работе');a.click('save-order');
 let co=local().orders.at(-1),orderId=co.id;const currentOrder=()=>local().orders.find(x=>x.id===orderId);
 assert.equal(co.status,'В работе');assert.equal(co.lines[0].workDone,false);assert.equal(co.lines[1].workDone,false);
@@ -220,7 +212,7 @@ a.click('toggle-work',{i:'1'});co=currentOrder();assert.equal(co.status,'Гот�
 assert.match(a.rendered(),/2 \/ 2 выполнено/);
 a.click('toggle-work',{i:'0'});co=currentOrder();assert.equal(co.status,'В работе');assert.equal(co.completedDate,'');
 a.click('toggle-work',{i:'0'});assert.equal(currentOrder().status,'Готов');
-a.setLine(0,'quantity',2);assert.equal(a.getField('status'),'В работе');a.click('save-order');co=currentOrder();assert.equal(co.status,'В работе');assert.equal(co.lines[0].workDone,false);assert.equal(co.lines[0].quantity,2);
+a.click('edit-order',{id:orderId});a.setLine(0,'quantity',2);assert.equal(a.getField('status'),'В работе');a.click('save-order');co=currentOrder();assert.equal(co.status,'В работе');assert.equal(co.lines[0].workDone,false);assert.equal(co.lines[0].quantity,2);
 a=env(false);a.click('open-order',{id:orderId});assert.match(a.rendered(),/work-toggle todo/);assert.match(a.rendered(),/work-toggle done/);
 a.click('print-order');assert.doesNotMatch(a.rendered(),/work-toggle|workDone/);
 
@@ -232,10 +224,10 @@ for(const col of ['orders','estimates','clients','expenses','priceItems'])b.even
 b.click('open-order',{id:orderId});b.click('toggle-work',{i:'0'});
 let v=JSON.parse(b.calls.filter(c=>c[0]==='save').at(-1)[3]);assert.equal(v.lines[0].workDone,true);assert.equal(v.status,'В работе');assert.match(b.rendered(),/Ожидаем подтверждение облака/);
 b.event({type:'snapshot',collection:'orders',items:[v],fromCache:false,pending:false});b.event({type:'writeOk',collection:'orders',id:orderId,number:v.number});
-assert.match(b.rendered(),/id="order-form"/);
+assert.match(b.rendered(),/compact-order/);assert.doesNotMatch(b.rendered(),/id="order-form"/);
 b.click('toggle-work',{i:'1'});v=JSON.parse(b.calls.filter(c=>c[0]==='save').at(-1)[3]);assert.equal(v.status,'Готов');assert.ok(v.completedDate);
 b.event({type:'writeOk',collection:'orders',id:orderId,number:v.number});assert.match(b.rendered(),/Ожидаем подтверждение облака/);
-b.event({type:'snapshot',collection:'orders',items:[v],fromCache:false,pending:false});assert.match(b.rendered(),/2 \/ 2 выполнено/);assert.equal(b.getField('status'),'Готов');
+b.event({type:'snapshot',collection:'orders',items:[v],fromCache:false,pending:false});assert.match(b.rendered(),/2 \/ 2 выполнено/);assert.match(b.rendered(),/Готов/);
 console.log('PASS: compact operation controls, instant local save, ready and reopen, persistence, price/quantity changes, simulated cloud confirmation.');
 
 // Dial from the currently displayed order, including edits and multiple numbers; no write on calling.
@@ -258,9 +250,41 @@ for(const col of ['orders','estimates','clients','expenses','priceItems'])b.even
 b.click('open-order',{id:dialOrder.id});b.click('dial-client',{phone:'+79785551235'});
 assert.deepEqual(b.calls.filter(c=>c[0]==='dial'),[['dial','+79785551235']]);
 assert.equal(b.calls.filter(c=>c[0]==='save').length,0);
-b.set('phone','+7 978 555-12-36');b.click('dial-client',{phone:'+79785551235'});
+b.click('edit-order',{id:dialOrder.id});b.set('phone','+7 978 555-12-36');b.click('dial-client',{phone:'+79785551235'});
 assert.equal(b.calls.filter(c=>c[0]==='dial').length,1);
 b.click('dial-client',{phone:'+79785551236'});assert.equal(b.calls.filter(c=>c[0]==='dial').at(-1)[1],'+79785551236');
 b.click('nav',{page:'estimates'});b.click('new-estimate');b.set('phone','+7 978 555-12-37');
 b.click('dial-client',{phone:'+79785551237'});assert.equal(b.calls.filter(c=>c[0]==='dial').at(-1)[1],'+79785551237');
 console.log('PASS: order/estimate handset, number changes and multiple phones, no call or write automatically, browser tel and native bridge, print unchanged.');
+
+// Compact workflow from a default accepted order: no manual status change needed.
+a=env(false);a.click('nav',{page:'orders'});a.click('new-order');a.set('client','Компактный контроль');a.set('phone','+79785551111');
+a.click('add-custom',{kind:'work'});a.setLine(0,'name','Моя работа');a.setLine(0,'price',2000);
+a.click('add-custom',{kind:'part'});a.setLine(1,'name','Материал');a.setLine(1,'quantity',2);a.setLine(1,'purchasePrice',100);a.setLine(1,'price',180);
+assert.equal(a.map['order-profit'].textContent.replace(/\s/g,''),'2160₽');
+a.click('save-order');const compact=local().orders.at(-1);
+assert.equal(compact.status,'Принят');assert.equal(compact.lines[0].unit,'шт.');assert.equal(compact.lines[1].unit,'шт.');
+assert.match(a.rendered(),/compact-order/);assert.doesNotMatch(a.rendered(),/id="order-form"|data-line=|messenger-fields|check-messenger/);
+assert.match(a.rendered(),/1 шт\./);assert.match(a.rendered(),/2 шт\./);assert.match(a.rendered(),/Себестоимость запчастей/);assert.match(a.rendered(),/Расчётная прибыль/);
+a.click('toggle-work',{i:'0'});assert.equal(local().orders.at(-1).status,'Готов');assert.match(a.rendered(),/Выдать заказ/);assert.doesNotMatch(a.rendered(),/id="order-form"/);
+a.click('toggle-work',{i:'0'});assert.equal(local().orders.at(-1).status,'В работе');
+a.click('edit-order',{id:compact.id});assert.match(a.rendered(),/id="order-form"/);a.click('cancel-order-edit');assert.match(a.rendered(),/compact-order/);
+
+b=env(true);b.event({type:'account',signedIn:true,uid:'document-test'});
+for(const col of ['orders','estimates','clients','expenses','priceItems'])b.event({type:'snapshot',collection:col,items:col==='orders'?[local().orders.at(-1)]:col==='priceItems'?local().priceItems:[],fromCache:false,pending:false});
+b.click('nav',{page:'settings'});b.inputId('manager-phone','8 978 555 99 99');b.click('save-manager');assert.equal(JSON.parse(storage.get('gbc.ceh.manager.phone')),'+79785559999');
+b.click('open-order',{id:compact.id});b.click('share-menu',{kind:'orders',id:compact.id});assert.match(b.rendered(),/data-target="max"/);assert.match(b.rendered(),/data-target="telegram"/);
+for(const target of ['max','telegram','save'])b.click('document-pdf',{kind:'orders',id:compact.id,target});
+b.click('share-manager',{kind:'orders',id:compact.id});
+const pdfs=b.calls.filter(c=>c[0]==='pdf');assert.deepEqual(pdfs.map(c=>c[2]),['max','telegram','save','manager']);
+assert.equal(pdfs[3][3],'+79785559999');for(const call of pdfs){const o=JSON.parse(call[1]);assert.equal(o.documentType,'order');assert.equal(o.lines[1].price,180);assert.equal(o.lines[1].quantity,2);assert.ok(!call[1].includes('purchasePrice')&&!call[1].includes('profit')&&!call[1].includes('79785559999'));}
+console.log('PASS: compact order on initial save, inline custom work and part, profit, automatic completion and PDF share/manager without private data.');
+
+// Import an exported local database without losing order numbers.
+const remembered=local();const copy=JSON.stringify({...remembered,mode:'local',managerPhone:'+79785559999'});
+const orderCount=remembered.orders.length;
+storage.delete('gbc.ceh.preview.v1');a=env(false);assert.equal(local().orders.length,0);
+a.event({type:'backupImport',payload:copy});assert.equal(local().orders.length,orderCount);
+assert.equal(local().counter,Math.max(...remembered.orders.map(x=>x.number)));
+a.event({type:'backupImport',payload:'{"schemaVersion":1,"mode":"local","orders":[]}'});assert.equal(local().orders.length,orderCount);
+console.log('PASS: local JSON restore, preserved numbers, invalid backup rejected.');
