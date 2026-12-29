@@ -273,13 +273,13 @@ a.click('edit-order',{id:compact.id});assert.match(a.rendered(),/id="order-form"
 
 b=env(true);b.event({type:'account',signedIn:true,uid:'document-test'});
 for(const col of ['orders','estimates','clients','expenses','priceItems'])b.event({type:'snapshot',collection:col,items:col==='orders'?[local().orders.at(-1)]:col==='priceItems'?local().priceItems:[],fromCache:false,pending:false});
-b.click('nav',{page:'settings'});b.inputId('manager-phone','8 978 555 99 99');b.click('save-manager');assert.equal(JSON.parse(storage.get('gbc.ceh.manager.phone')),'+79785559999');
-b.click('open-order',{id:compact.id});b.click('share-menu',{kind:'orders',id:compact.id});assert.match(b.rendered(),/data-target="max"/);assert.match(b.rendered(),/data-target="telegram"/);
-for(const target of ['max','telegram','save'])b.click('document-pdf',{kind:'orders',id:compact.id,target});
-b.click('share-manager',{kind:'orders',id:compact.id});
-const pdfs=b.calls.filter(c=>c[0]==='pdf');assert.deepEqual(pdfs.map(c=>c[2]),['max','telegram','save','manager']);
-assert.equal(pdfs[3][3],'+79785559999');for(const call of pdfs){const o=JSON.parse(call[1]);assert.equal(o.documentType,'order');assert.equal(o.lines[1].price,180);assert.equal(o.lines[1].quantity,2);assert.ok(!call[1].includes('purchasePrice')&&!call[1].includes('profit')&&!call[1].includes('79785559999'));}
-console.log('PASS: compact order on initial save, inline custom work and part, profit, automatic completion and PDF share/manager without private data.');
+b.click('nav',{page:'settings'});assert.doesNotMatch(b.rendered(),/manager-phone|Менеджер/);
+b.click('open-order',{id:compact.id});assert.doesNotMatch(b.rendered(),/share-manager|Менеджер/);b.click('share-menu',{kind:'orders',id:compact.id});assert.match(b.rendered(),/data-target="max"/);assert.match(b.rendered(),/data-target="telegram"/);
+for(const target of ['max','telegram','save','share'])b.click('document-pdf',{kind:'orders',id:compact.id,target});
+b.click('document-pdf',{kind:'orders',id:compact.id,target:'manager'});
+const pdfs=b.calls.filter(c=>c[0]==='pdf');assert.deepEqual(pdfs.map(c=>c[2]),['max','telegram','save','share']);
+assert.ok(pdfs.every(call=>call[3]===''));for(const call of pdfs){const o=JSON.parse(call[1]);assert.equal(o.documentType,'order');assert.equal(o.lines[1].price,180);assert.equal(o.lines[1].quantity,2);assert.ok(!call[1].includes('purchasePrice')&&!call[1].includes('profit')&&!call[1].includes('79785559999'));}
+console.log('PASS: compact order on initial save, inline custom work and part, profit, automatic completion and PDF sharing without duplicate manager button or private data.');
 
 // Import an exported local database without losing order numbers.
 const remembered=local();const copy=JSON.stringify({...remembered,mode:'local',managerPhone:'+79785559999'});
@@ -318,3 +318,24 @@ b.click('confirm-issue');assert.equal(b.calls.filter(c=>c[0]==='save').length,1)
 b.event({type:'snapshot',collection:'orders',items:[cloudIssued],fromCache:false,pending:false});b.event({type:'writeOk',collection:'orders',id:cloudIssued.id,number:cloudIssued.number});
 assert.doesNotMatch(b.rendered(),/data-act="issue-order"|role="dialog"/);
 console.log('PASS: issue payment modal, advance, partial settlement, invalid input, cancel, one atomic local/cloud write.');
+
+// Price categories: dropdown for existing/default categories, plus a custom category.
+a=env(false);a.click('nav',{page:'price'});a.click('open-price',{id:'pressure'});
+assert.match(a.rendered(),/<select name="category" id="price-category">/);
+assert.equal(a.getField('category'),'Диагностика');
+for(const cat of ['Подготовка','Диагностика','Механическая обработка','Клапаны','Прочее'])assert.match(a.rendered(),new RegExp('value="'+cat+'"'));
+a.changeId('price-category','Прочее');a.set('price',3000);a.click('save-price');
+assert.equal(local().priceItems.find(p=>p.id==='pressure').category,'Прочее');
+assert.equal(local().priceItems.find(p=>p.id==='pressure').price,3000);
+assert.match(a.rendered(),/category-head">Прочее/);
+a.click('new-price');assert.equal(a.getField('category'),'Прочее');a.set('name','Ремонт резьбы');a.set('price',1200);
+a.changeId('price-category','');assert.equal(a.map['price-custom-category'].hidden,false);
+a.click('save-price');assert.equal(local().priceItems.some(p=>p.name==='Ремонт резьбы'),false);
+a.inputId('price-category-custom','Ремонт резьбы');a.click('save-price');
+const customPrice=local().priceItems.find(p=>p.name==='Ремонт резьбы');assert.equal(customPrice.category,'Ремонт резьбы');
+a.click('open-price',{id:customPrice.id});assert.equal(a.getField('category'),'Ремонт резьбы');
+a.click('nav',{page:'price'});a.click('new-price');assert.match(a.rendered(),/value="Ремонт резьбы"/);
+a.changeId('price-category','');a.inputId('price-category-custom','Другая категория');a.changeId('price-category','Клапаны');assert.equal(a.map['price-custom-category'].hidden,true);
+a.set('name','Проверка клапана');a.set('price',100);a.click('save-price');
+assert.equal(local().priceItems.find(p=>p.name==='Проверка клапана').category,'Клапаны');
+console.log('PASS: existing, standard and new service categories; selection persistence, blank rejection and grouping.');

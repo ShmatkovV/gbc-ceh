@@ -135,3 +135,6 @@ nav{position:fixed;bottom:0;left:0;right:0;z-index:10;background:#fff;border-top
 .payment-dialog .toolbar .btn{min-height:44px}
 
 #toast{z-index:1200}
+
+/* New price category is only shown when selected. */
+#price-custom-category[hidden]{display:none!important}

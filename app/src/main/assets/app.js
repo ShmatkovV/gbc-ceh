@@ -156,7 +156,7 @@ function moneyValue(v){return v===null?'Не рассчитано':fmt(v);}
 function compactRow(label,value,cls=''){return '<div class="sumrow '+cls+'"><span>'+h(label)+'</span><b class="money">'+h(value)+'</b></div>';}
 function managerPhone(){return C.dialNumber(parseStorage('gbc.ceh.manager.phone',''));}
 function shareControls(kind,id){
- return '<div class="compact-actions"><button type="button" class="btn secondary" data-act="share-menu" data-kind="'+kind+'" data-id="'+h(id)+'">Поделиться</button><button type="button" class="btn secondary" data-act="share-manager" data-kind="'+kind+'" data-id="'+h(id)+'">Менеджер</button><button type="button" class="btn light" data-act="document-pdf" data-kind="'+kind+'" data-id="'+h(id)+'" data-target="save">PDF</button></div>'+(state.shareChoice?.kind===kind&&state.shareChoice?.id===id?'<div class="share-choices"><button class="btn light smallbtn" data-act="document-pdf" data-kind="'+kind+'" data-id="'+h(id)+'" data-target="max">MAX</button><button class="btn light smallbtn" data-act="document-pdf" data-kind="'+kind+'" data-id="'+h(id)+'" data-target="telegram">Telegram</button><button class="btn light smallbtn" data-act="document-pdf" data-kind="'+kind+'" data-id="'+h(id)+'" data-target="share">Другие</button></div>':'');
+ return '<div class="compact-actions"><button type="button" class="btn secondary" data-act="share-menu" data-kind="'+kind+'" data-id="'+h(id)+'">Поделиться</button><button type="button" class="btn light" data-act="document-pdf" data-kind="'+kind+'" data-id="'+h(id)+'" data-target="save">PDF</button></div>'+(state.shareChoice?.kind===kind&&state.shareChoice?.id===id?'<div class="share-choices"><button class="btn light smallbtn" data-act="document-pdf" data-kind="'+kind+'" data-id="'+h(id)+'" data-target="max">MAX</button><button class="btn light smallbtn" data-act="document-pdf" data-kind="'+kind+'" data-id="'+h(id)+'" data-target="telegram">Telegram</button><button class="btn light smallbtn" data-act="document-pdf" data-kind="'+kind+'" data-id="'+h(id)+'" data-target="share">Другие</button></div>':'');
 }
 function renderOrderView(){
  const ed=state.editor;if(!ed)return empty('!','Заказ не найден','Вернитесь в журнал.');
@@ -332,13 +332,24 @@ function openPrice(id,draft=null){
  state.editor={collection:'priceItems',value:draft?clone(draft.value):p?clone(p):{...C.fresh(),name:'',category:'Прочее',unit:'шт.',price:0,active:true},base:p?clone(p):null,changed:!!draft,draft,conflict:!!draft&&!!p&&(draft.value.revision!==p.revision+1||draft.status==='conflict')};
  state.page='priceEdit';render();window.scrollTo(0,0);
 }
+function priceCategoryField(p){
+ const current=String(p.category||'Прочее').trim()||'Прочее';
+ const options=[...new Set([...C.CATALOG.map(row=>row[4]),'Прочее',...state.data.priceItems.map(row=>String(row.category||'').trim()).filter(Boolean),current])].sort((a,b)=>a.localeCompare(b,'ru'));
+ return '<label class="field full"><span>Категория услуги</span><select name="category" id="price-category">'+options.map(c=>'<option value="'+h(c)+'"'+(c===current?' selected':'')+'>'+h(c)+'</option>').join('')+'<option value="">＋ Новая категория…</option></select></label>'+
+ '<label class="field full" id="price-custom-category" hidden><span>Название новой категории</span><input name="categoryCustom" id="price-category-custom" maxlength="200" value="" placeholder="Введите название"></label>';
+}
 function renderPriceEditor(){
  const ed=state.editor,p=ed.value;
  return '<button class="nav-back" data-act="nav" data-page="price">Прайс</button>'+heading(ed.base?'Изменить услугу':'Новая услуга','Цена за единицу измерения')+
  (ed.conflict?banner('Эту услугу уже изменили на другом телефоне. Сверьте версии.','bad')+'<div class="toolbar" style="margin-bottom:13px"><button class="btn secondary" data-act="reload-current">Облачная версия</button><button class="btn danger" data-act="rebase">Использовать черновик</button></div>':'')+
- '<div class="card"><div id="price-form" class="formgrid">'+field('name','Название *',p.name,{full:true})+field('category','Раздел',p.category,{full:true})+field('unit','Единица',p.unit)+field('price','Цена, ₽',p.price,{type:'number',extra:'min="0" step="1" inputmode="numeric"'})+'<label class="checkline field full" style="flex-direction:row"><input type="checkbox" name="active"'+(p.active?' checked':'')+'> Доступна для новых заказов</label></div><div class="divider"></div><button class="btn primary block" data-act="save-price"'+(ed.conflict?' disabled':'')+'>Сохранить услугу</button></div><p class="muted" style="margin-top:12px">Чтобы убрать услугу из списка, отключите её. Старые заказы останутся без изменений.</p>';
+ '<div class="card"><div id="price-form" class="formgrid">'+field('name','Название *',p.name,{full:true})+priceCategoryField(p)+field('unit','Единица',p.unit)+field('price','Цена, ₽',p.price,{type:'number',extra:'min="0" step="1" inputmode="numeric"'})+'<label class="checkline field full" style="flex-direction:row"><input type="checkbox" name="active"'+(p.active?' checked':'')+'> Доступна для новых заказов</label></div><div class="divider"></div><button class="btn primary block" data-act="save-price"'+(ed.conflict?' disabled':'')+'>Сохранить услугу</button></div><p class="muted" style="margin-top:12px">Чтобы убрать услугу из списка, отключите её. Старые заказы останутся без изменений.</p>';
 }
-function collectPrice(){if(state.page!=='priceEdit')return;$$('#price-form [name]').forEach(x=>state.editor.value[x.name]=x.type==='checkbox'?x.checked:x.value);}
+function collectPrice(){
+ if(state.page!=='priceEdit')return;
+ const value=state.editor.value;
+ $$('#price-form [name]').forEach(x=>{if(x.name!=='category'&&x.name!=='categoryCustom')value[x.name]=x.type==='checkbox'?x.checked:x.value;});
+ value.category=$('#price-category')?.value||$('#price-category-custom')?.value?.trim()||'';
+}
 function periodFilter(){
  const presets=[['today','Сегодня'],['week','Неделя'],['month','Месяц'],['year','Год'],['all','Всё время']];
  return '<div class="card finance-filter"><div class="card-title">Период отчёта</div><div class="period-chips">'+presets.map(([k,label])=>'<button class="chip '+(state.reportPreset===k?'active':'')+'" data-act="report-period" data-period="'+k+'">'+label+'</button>').join('')+'</div><div class="formgrid"><label class="field"><span>С</span><input type="date" id="report-from" value="'+h(state.reportFrom)+'"></label><label class="field"><span>По</span><input type="date" id="report-to" value="'+h(state.reportTo)+'"></label></div><p class="muted small">Период включительно. Пустая дата — без ограничения.</p></div>';
@@ -380,9 +391,8 @@ function renderSettings(){
  const s=syncLabel();
  return heading('Настройки','Аккаунт, база и резервное копирование')+cloudNotice()+
  '<div class="vstack"><div class="card"><div class="card-title">Аккаунт и синхронизация</div><div class="sumrow"><span>Режим</span><b>'+h(state.mode==='local'?'Локальная проверка':s[0])+'</b></div>'+(state.account?'<div class="divider"></div><p><b>'+h(state.account.name||'Аккаунт Google')+'</b></p><p class="muted">'+h(state.account.email||'')+'</p><button class="btn secondary block" style="margin-top:12px" data-act="logout">Выйти</button>':'<p class="muted" style="margin-top:10px">Google Firebase подключается в Android-сборке после настройки проекта. Эта проверочная версия не синхронизирует данные.</p>')+'</div>'+
- '<div class="card"><div class="card-title">Менеджер</div><label class="field"><span>Телефон получателя в MAX</span><input id="manager-phone" type="tel" value="'+h(managerPhone())+'" placeholder="+7…"></label><button class="btn primary block" data-act="save-manager" style="margin-top:8px">Сохранить</button><p class="muted small">При отправке PDF в MAX выберите чат менеджера; номер будет скопирован.</p></div>'+
  '<div class="card"><div class="card-title">Резервная копия</div><p class="muted">Выгрузите сохранённые заказы, предварительные заказ-наряды, клиентов, прайс, расходы и локальные черновики в JSON. Храните файл в защищённом месте; в нём могут быть персональные данные.</p><button class="btn secondary block" data-act="backup" style="margin-top:13px">Сохранить резервную копию</button>'+(state.mode==='local'?'<button class="btn secondary block" data-act="restore-backup">Восстановить из JSON</button>':'')+'</div>'+
- '<div class="card"><div class="card-title">О приложении <span class="pill">v1.8 α</span></div><p>ГБЦ ЦЕХ · Симферополь</p><p class="muted" style="margin-top:6px">Схема базы v1. Данные заказов независимы от версий приложения.</p><p class="muted" style="margin-top:8px">Восстановление из JSON доступно для локальной версии.</p></div></div>';
+ '<div class="card"><div class="card-title">О приложении <span class="pill">v1.9 α</span></div><p>ГБЦ ЦЕХ · Симферополь</p><p class="muted" style="margin-top:6px">Схема базы v1. Данные заказов независимы от версий приложения.</p><p class="muted" style="margin-top:8px">Восстановление из JSON доступно для локальной версии.</p></div></div>';
 }
 function renderPrint(){
  const o=getItem('orders',state.printId);if(!o)return empty('!','Заказ не найден','Вернитесь в список заказов.');
@@ -457,14 +467,8 @@ function shareMenu(kind,id){
  if(state.editor?.value.id===id&&state.editor.changed){notify('Сначала сохраните изменения');return;}
  state.shareChoice=state.shareChoice?.id===id&&state.shareChoice?.kind===kind?null:{kind,id};render();
 }
-function sendManager(kind,id){
- const phone=managerPhone();
- if(!phone){notify('Сначала задайте телефон менеджера в настройках.');return;}
- if(!confirm('Поделиться PDF с менеджером '+phone+' в MAX? Выберите его чат.'))return;
- outputDocument(kind,id,'manager',phone);
-}
-function outputDocument(kind,id,target,recipient=''){
- if(!['orders','estimates'].includes(kind))return;
+function outputDocument(kind,id,target){
+ if(!['orders','estimates'].includes(kind)||!['max','telegram','save','share'].includes(target))return;
  const o=getItem(kind,id);
  if(!o||!o.number||state.drafts[idKey(kind,id)]||state.meta[kind]?.pending||(state.editor?.value.id===id&&state.editor.changed)){notify('Сначала сохраните заказ-наряд и дождитесь подтверждения');return;}
  const customer={documentType:kind==='orders'?'order':'estimate'};
@@ -472,8 +476,8 @@ function outputDocument(kind,id,target,recipient=''){
  if(kind==='orders'){customer.dueDate=o.dueDate;customer.status=o.status;customer.paid=C.payments(o);}
  customer.lines=(o.lines||[]).map(l=>({name:l.name,quantity:l.quantity,price:l.price,kind:l.kind==='part'?'part':'work'}));
  state.shareChoice=null;
- if(typeof bridge?.documentPdf==='function'){bridge.documentPdf(JSON.stringify(customer),target,recipient);render();return;}
- if(kind==='estimates'&&bridge?.estimatePdf&&target!=='manager'){bridge.estimatePdf(JSON.stringify(customer),target);return;}
+ if(typeof bridge?.documentPdf==='function'){bridge.documentPdf(JSON.stringify(customer),target,'');render();return;}
+ if(kind==='estimates'&&bridge?.estimatePdf){bridge.estimatePdf(JSON.stringify(customer),target);return;}
  if(target==='save'){if(kind==='orders'&&state.page!=='print'){state.printId=id;state.editor=null;state.page='print';render();}else if(kind==='estimates'&&state.page!=='estimatePrint'){state.estimateId=id;state.editor=null;state.page='estimatePrint';render();}if(previewBridge)previewBridge.printOrder('ГБЦ ЦЕХ');else window.print();}
  else notify('Отправка PDF доступна в Android-приложении.');
 }
@@ -746,7 +750,7 @@ function saveEditor(col,stay=false,issued=false){
   let v=clone(ed.value);
   if(col==='orders'){collectOrder();v=clone(applyWorkStatus(ed.value));if(v.status==='Выдан'&&ed.base?.status!=='Выдан'&&ed.draft?.value?.status!=='Выдан'&&!issued)throw Error('Сохраните готовый заказ и выдайте его через кнопку с оплатой.');if(C.isDone(v)&&!v.completedDate&&(!ed.base||!C.isDone(ed.base)))v.completedDate=C.localDay();v=C.validateOrder(v);}
   else if(col==='estimates'){collectEstimate();v=C.validateEstimate(clone(ed.value));}
-  else if(col==='priceItems'){collectPrice();v=C.validatePrice(clone(ed.value));}
+  else if(col==='priceItems'){collectPrice();C.title(ed.value.category,'Категория услуги');v=C.validatePrice(clone(ed.value));}
   else if(col==='clients'){collectClient();v=C.validateClient(clone(ed.value));}
   else {collectExpense();v=clone(ed.value);v.name=C.title(v.name,'Назначение');v.amount=C.integer(v.amount);if(!/^\d{4}-\d{2}-\d{2}$/.test(v.date))throw Error('Укажите дату');}
   const actual=getItem(col,v.id);
@@ -861,6 +865,12 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{
  const t=e.target;
+ if(state.page==='priceEdit'&&state.editor&&t.id==='price-category'){
+   state.editor.changed=true;const custom=$('#price-custom-category');
+   if(custom)custom.hidden=t.value!=='';
+   if(t.value==='')$('#price-category-custom')?.focus?.();
+   return;
+ }
  if(t.id==='issue-amount'){updateIssuePayment(t.value);return;}
  if(state.page==='orderEdit'&&state.editor&&!state.editor.quickPending&&t.name==='status'){state.editor.changed=true;collectOrder();render();return;}
  if(t.dataset?.messengerScope){markMessenger(t.dataset.messengerScope,t.dataset.messengerPhone,t.dataset.messengerChannel,t.value);return;}
@@ -937,9 +947,7 @@ document.addEventListener('click',e=>{
  case 'rebase':{collectOrder();collectEstimate();collectPrice();collectExpense();collectClient();const ed=state.editor,latest=getItem(ed.collection,ed.value.id);if(!latest){notify('Облачная версия ещё не загружена');break;}if(!confirm('Сохранение черновика заменит облачные поля записи. Вы проверили все изменения?'))break;ed.base=clone(latest);if(['orders','estimates'].includes(ed.collection))ed.value.number=latest.number;ed.conflict=false;ed.changed=true;render();break;}
  case 'print-order':{if(!state.editor||state.editor.changed){notify('Сначала сохраните изменения и дождитесь подтверждения.');break;}state.printId=state.editor.value.id;state.editor=null;state.page='print';render();window.scrollTo(0,0);break;}
  case 'do-print':if(bridge)bridge.printOrder('ГБЦ ЦЕХ — '+number(getItem('orders',state.printId)));else if(previewBridge)previewBridge.printOrder('ГБЦ ЦЕХ — '+number(getItem('orders',state.printId)));else window.print();break;
- case 'save-manager':{const raw=$('#manager-phone')?.value?.trim()||'',value=C.dialNumber(raw);if(raw&&!value){notify('Проверьте номер менеджера');break;}if(putStorage('gbc.ceh.manager.phone',value)){notify('Менеджер сохранён');render();}break;}
  case 'share-menu':shareMenu(d.kind,d.id);break;
- case 'share-manager':sendManager(d.kind,d.id);break;
  case 'document-pdf':outputDocument(d.kind,d.id,d.target);break;
  case 'restore-backup':if(state.mode==='local'&&bridge?.importBackup)bridge.importBackup();else notify('Восстановление файла доступно в локальной Android-версии.');break;
  case 'backup':backup();break;
