@@ -86,8 +86,24 @@ public final class MainActivity extends Activity {
             auth = FirebaseAuth.getInstance();
             db = FirebaseFirestore.getInstance();
         }
+        // Match the FUND app: keep the WebView viewport clear of Android system bars and keyboard.
+        android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+        root.setBackgroundColor(android.graphics.Color.WHITE);
         web = new WebView(this);
-        setContentView(web);
+        web.setBackgroundColor(android.graphics.Color.rgb(244,244,244));
+        root.addView(web, new android.widget.FrameLayout.LayoutParams(-1,-1));
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            root.setOnApplyWindowInsetsListener((view,insets)->{
+                android.graphics.Insets bars=insets.getInsets(android.view.WindowInsets.Type.systemBars()|android.view.WindowInsets.Type.displayCutout());
+                android.graphics.Insets ime=insets.getInsets(android.view.WindowInsets.Type.ime());
+                android.graphics.Insets gestures=insets.getInsets(android.view.WindowInsets.Type.mandatorySystemGestures());
+                view.setPadding(bars.left,bars.top,bars.right,Math.max(Math.max(bars.bottom,ime.bottom),gestures.bottom));
+                return android.view.WindowInsets.CONSUMED;
+            });
+        }
+        setContentView(root);
+        root.requestApplyInsets();
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
