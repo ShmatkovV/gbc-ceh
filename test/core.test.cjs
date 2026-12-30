@@ -334,3 +334,27 @@ console.log('PASS: contributions, multiple workshop loans, opening debt and prio
  assert.equal(C.financeReportData([],[],'','','completed',d4).sections.length,5);
 }
 console.log('PASS: financial PDF snapshot, exact period cash opening/closing, profit/partner/loans/categories, missing-cost guards, privacy.');
+
+// First-page cash and capital spending digest: historical period, current cash, no double deduction.
+{
+ const d1='2025-01-01',d2='2025-01-02',d3='2025-01-03',d4='2025-01-04',d5='2025-01-05';
+ const expense=(category,amount,date,active=true)=>C.validateExpense({...C.fresh(),kind:'shared',category,amount,date,active});
+ const deposit=C.validateExpense({...C.fresh(),kind:'contribution',partner:'Виктор',amount:50000,date:d1});
+ const rows=[deposit,expense('Оборудование',10000,d1),expense('Оборудование',6000,d2),expense('Инструмент',4000,d3),expense('Инструмент',2000,d4),expense('Зарплата',1000,d3),expense('Инструмент',9000,d3,false),expense('Оборудование',3000,d5)];
+ const number=s=>Number(s.replace(/[^\d.,-]/g,'').replace(',','.'));
+ const r=C.financeReportData([],rows,d2,d3,'completed',d4);
+ assert.equal(number(r.summary.cashCurrent),27000);
+ assert.equal(number(r.summary.cashClosing),29000);
+ assert.deepEqual(r.summary.spendingRows.map(row=>row.slice(1).map(number)),[[6000,16000],[4000,6000],[10000,22000]]);
+ assert.equal(r.summary.cashWarning,'');
+ const predicted=C.financeReportData([],rows,d2,d3,'accepted',d4);
+ assert.deepEqual(predicted.summary,r.summary);
+ const empty=C.financeReportData([],[],'','','completed',d4);
+ assert.equal(number(empty.summary.cashCurrent),0);
+ assert.deepEqual(empty.summary.spendingRows.map(row=>row.slice(1).map(number)),[[0,0],[0,0],[0,0]]);
+ const negative=C.financeReportData([],rows.slice(1),d2,d3,'completed',d4);
+ assert.equal(number(negative.summary.cashCurrent),-23000);
+ const missing=C.validateOrder({...C.blankOrder(),client:'Данные',acceptedDate:d2,completedDate:d2,status:'Готов',lines:[{...C.snapshotLine({name:'Деталь',price:1200}),kind:'part',purchasePrice:null}]});
+ assert.match(C.financeReportData([missing],rows,d2,d3,'completed',d4).summary.cashWarning,/завышен/);
+}
+console.log('PASS: first-page cash totals, historical end vs today, equipment and tools by period and cumulative, voided and future postings, negative balances and missing purchase warnings.');

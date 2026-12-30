@@ -21,6 +21,7 @@ final class FinancePdf {
     private final Typeface regular,bold;
     private final JSONObject report;
     private final JSONArray sections,notes;
+    private final JSONObject summary;
     private final String period,generated,basis;
     private PdfDocument document;
     private PdfDocument.Page page;
@@ -30,7 +31,7 @@ final class FinancePdf {
 
     private FinancePdf(Context context,JSONObject data)throws Exception{
         if(!"finance".equals(data.optString("documentType")))throw new IllegalArgumentException("Тип документа");
-        report=data;sections=data.getJSONArray("sections");notes=data.getJSONArray("notes");
+        report=data;sections=data.getJSONArray("sections");notes=data.getJSONArray("notes");summary=data.getJSONObject("summary");
         if(sections.length()<1||sections.length()>12||notes.length()>30)throw new IllegalArgumentException("Структура отчёта");
         int rows=0;
         for(int i=0;i<sections.length();i++){
@@ -168,8 +169,39 @@ final class FinancePdf {
         }
         y+=8;note(s.optString("note"));y+=9;
     }
+    private float fit(String value,float width,float preferred,boolean strong){
+        style(preferred,strong,DARK);float measured=p.measureText(value);
+        return measured>width?preferred*width/measured:preferred;
+    }
+    private void drawSummary()throws Exception{
+        String current=summary.getString("cashCurrent"),closing=summary.getString("cashClosing");
+        if(current.length()>100||closing.length()>100)throw new IllegalArgumentException("Сумма");
+        rect(LEFT,y,USABLE,104,DARK);
+        text(LEFT+14,y+20,"ОСТАТОК В КАССЕ НА "+generated,11,true,Color.WHITE);
+        text(LEFT+14,y+52,current,fit(current,USABLE-28,28,true),true,Color.WHITE);
+        rect(LEFT+14,y+65,USABLE-28,.7f,0xff777777);
+        text(LEFT+14,y+86,"На конец выбранного периода",10,false,Color.WHITE);
+        text(RIGHT-14,y+86,closing,fit(closing,USABLE*.44f,14,true),true,Color.WHITE,true);
+        y+=111;
+        note(summary.getString("cashNote"));
+        String warning=summary.optString("cashWarning");
+        if(!warning.isEmpty()){
+            List<String> lines=wrap(warning,USABLE-18,9,true);
+            float h=12+lines.size()*13;
+            ensure(h+4);rect(LEFT,y,USABLE,h,PALE);rect(LEFT,y,3,h,DARK);
+            for(int i=0;i<lines.size();i++)text(LEFT+9,y+13+i*13,lines.get(i),9,true,DARK);
+            y+=h+8;
+        }
+        JSONObject investment=new JSONObject();
+        investment.put("title","Затраты на инструмент и оборудование");
+        investment.put("columns",new JSONArray().put("Статья").put("За период").put("За всё время*"));
+        investment.put("widths",new JSONArray().put(.50).put(.25).put(.25));
+        investment.put("rows",summary.getJSONArray("spendingRows"));
+        investment.put("note","* До даты формирования отчёта. Включено в общие расходы, повторно не списывается.");
+        table(investment);
+    }
     private void layout()throws Exception{
-        pageNo=0;startPage();
+        pageNo=0;startPage();drawSummary();
         for(int i=0;i<sections.length();i++)table(sections.getJSONObject(i));
         if(notes.length()>0){
             ensure(48);title("Примечания к данным");

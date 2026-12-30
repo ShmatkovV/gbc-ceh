@@ -395,7 +395,7 @@ console.log('PASS: category changes, contributions by partner, credit opening, r
 
 // Finance preview on both tabs; save/share sends the same frozen report snapshot to Android, not customer PDF.
 a=env(false);a.click('nav',{page:'finance'});a.click('report-period',{period:'all'});
-a.click('finance-report');assert.match(a.rendered(),/ФИНАНСОВЫЙ ОТЧЁТ/);assert.match(a.rendered(),/Всё время/);
+a.click('finance-report');assert.match(a.rendered(),/ФИНАНСОВЫЙ ОТЧЁТ/);assert.match(a.rendered(),/Всё время/);assert.match(a.rendered(),/Остаток в кассе на/);assert.match(a.rendered(),/Затраты на инструмент и оборудование/);assert.ok(a.rendered().indexOf('Остаток в кассе на')<a.rendered().indexOf('Финансовый результат'));
 assert.match(a.rendered(),/Общие обязательства цеха/);assert.match(a.rendered(),/Строительство цеха/);
 assert.match(a.rendered(),/Сохранить PDF/);assert.match(a.rendered(),/Поделиться/);assert.match(a.rendered(),/Накопительные счета партнёров/);
 a.ctx.GBCNative.back();assert.match(a.rendered(),/PDF-отчёт за период/);
@@ -405,10 +405,10 @@ b.click('nav',{page:'finance'});b.click('finance-view',{view:'cash'});b.click('r
 assert.match(b.rendered(),/ФИНАНСОВЫЙ ОТЧЁТ/);assert.match(b.rendered(),/Сформирован/);assert.match(b.rendered(),/Общие списания по статьям/);
 b.click('finance-pdf',{target:'save'});
 let pc=b.calls.filter(c=>c[0]==='finance-pdf');assert.equal(pc.length,1);assert.equal(pc[0][2],'save');
-const report=JSON.parse(pc[0][1]);assert.equal(report.documentType,'finance');assert.equal(report.from,'');assert.equal(report.to,'');assert.equal(report.sections.length,5);
+const report=JSON.parse(pc[0][1]);assert.equal(report.documentType,'finance');assert.equal(report.from,'');assert.equal(report.to,'');assert.equal(report.sections.length,5);assert.equal(report.summary.spendingRows.length,3);assert.ok(report.summary.cashCurrent);assert.ok(report.summary.cashClosing);
 b.click('finance-pdf',{target:'share'});pc=b.calls.filter(c=>c[0]==='finance-pdf');assert.equal(pc.length,2);assert.equal(pc[1][2],'share');assert.equal(pc[0][1],pc[1][1]);
 b.click('finance-pdf',{target:'manager'});assert.equal(b.calls.filter(c=>c[0]==='finance-pdf').length,2);
 assert.equal(b.calls.filter(c=>c[0]==='pdf').length,0);
 b.event({type:'account',signedIn:true,uid:'another-user'});b.click('finance-pdf',{target:'save'});assert.equal(b.calls.filter(c=>c[0]==='finance-pdf').length,2);
-b.click('nav',{page:'finance'});b.click('finance-report');assert.match(b.rendered(),/не полностью синхронизированные данные/);
+b.click('nav',{page:'finance'});b.click('finance-report');assert.match(b.rendered(),/report-cash-warning[^>]*>[^<]*не полностью синхронизированные данные/);
 console.log('PASS: finance PDF preview, period filter, native save and share, fixed snapshot, no client PDF or cross-account data.');

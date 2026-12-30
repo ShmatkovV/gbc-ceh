@@ -232,3 +232,13 @@ nav button.active{background:#111111;color:#ffffff}
 .report-section tbody tr:last-child{font-weight:700;border-bottom:1px solid #111}
 .report-note{font-size:11px;line-height:1.4;color:#555;margin:8px 0}
 @media print{.finance-report-paper{padding:0;border:0;border-radius:0;margin:0;font-size:10pt}.report-table-scroll{overflow:visible}.report-section table{font-size:9pt}.report-section thead{display:table-header-group}.report-section tr{break-inside:avoid}.report-section h3{break-after:avoid}.report-section td{white-space:normal}}
+
+.report-summary{margin-top:15px}
+.report-cash-hero{background:#171717;color:#fff;border:1px solid #171717;border-radius:6px;padding:15px;font-size:12px}
+.report-cash-hero>strong{display:block;font-size:clamp(23px,8vw,34px);line-height:1.2;margin:5px 0 12px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.report-cash-closing{border-top:1px solid #777;padding-top:10px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 8px;align-items:baseline}
+.report-cash-closing b{font-size:15px;white-space:nowrap}
+.report-cash-warning{font-size:11px;line-height:1.4;border-left:3px solid #171717;padding:7px 8px;background:#eee;font-weight:600;margin:8px 0}
+.report-investment{margin-top:13px}
+.report-investment tbody tr:last-child{background:#f1f1f1}
+@media print{.report-summary{break-inside:avoid}.report-cash-hero{print-color-adjust:exact;-webkit-print-color-adjust:exact;background:#171717!important;color:#fff!important}.report-cash-hero>strong{font-size:26pt}}

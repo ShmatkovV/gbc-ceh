@@ -309,6 +309,22 @@ function financeReportData(orders,expenses,from='',to='',basis='completed',today
  const two=['Показатель','Значение'];
  const before=from?new Date(Date.parse(from+'T00:00:00Z')-86400000).toISOString().slice(0,10):'';
  const opening=before?financialAnalysis(orders,expenses,'',before,'completed').cashNet:0;
+ // Cash is independent of the order-profit calculation basis. Spend is taken
+ // from active cash expense records, not from partner accruals or estimates.
+ const spend=(category,start,end)=>expenses.filter(e=>e.active!==false&&expenseKind(e)==='shared'&&expenseCategory(e.category)===category&&inPeriod(e.date,start,end)).reduce((sum,e)=>sum+integer(e.amount),0);
+ const equipment=spend('Оборудование',from,to),instrument=spend('Инструмент',from,to);
+ const equipmentAll=spend('Оборудование','',today),instrumentAll=spend('Инструмент','',today);
+ const cashNote='По зарегистрированным поступлениям и списаниям; не результат пересчёта наличных.';
+ const cashWarning=all.purchasesWithoutDate||all.unknownPurchaseAll?'Остаток может быть завышен: есть запчасти без даты оплаты поставщику или без закупочной цены.':'';
+ const summary={
+   cashCurrent:fmtMoney(all.cashNet),cashClosing:fmtMoney(opening+r.cashNet),
+   cashNote,cashWarning,
+   spendingRows:[
+     ['Оборудование',fmtMoney(equipment),fmtMoney(equipmentAll)],
+     ['Инструмент',fmtMoney(instrument),fmtMoney(instrumentAll)],
+     ['Итого инструмент и оборудование',fmtMoney(equipment+instrument),fmtMoney(equipmentAll+instrumentAll)]
+   ]
+ };
  table('Финансовый результат',two,[
    ['Принято заказов',String(r.orders)],money('Сумма принятых заказов',r.invoiced),
    ['Заказов в расчёте',String(r.picked.length)],money('Выручка за работы',r.works),money('Продажа запчастей',r.parts),
@@ -342,7 +358,7 @@ function financeReportData(orders,expenses,from='',to='',basis='completed',today
  if(ledger.pending.unpaid||ledger.pending.unpriced||ledger.pending.undated)notes.push('Не начислено партнёрам (вся база): '+ledger.pending.unpaid+' выданных заказов с долгом; '+ledger.pending.unpriced+' без полной себестоимости; '+ledger.pending.undated+' без достоверной даты или данных.');
  if(ledger.pending.legacy)notes.push('У '+ledger.pending.legacy+' старых выданных заказов дата начисления расчётная.');
  if(loans.obligations.some(o=>o.remaining<0))notes.push('Есть кредит с переплатой: проверьте историю платежей.');
- return {documentType:'finance',generatedDate:today,from,to,basis,sections,notes};
+ return {documentType:'finance',generatedDate:today,from,to,basis,summary,sections,notes};
 }
 const normalizeName=s=>String(s||'').trim().toLocaleLowerCase('ru-RU').replace(/\s+/g,' ');
 function phoneKey(s){

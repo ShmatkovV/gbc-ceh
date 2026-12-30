@@ -427,18 +427,28 @@ function renderFinance(){
 function openFinanceReport(){
  try{
    const report=C.financeReportData(state.data.orders,state.data.expenses,state.reportFrom,state.reportTo,state.reportBasis);
-   if(state.mode==='cloud'&&(['orders','expenses'].some(col=>!state.meta[col]||state.meta[col].fromCache||state.meta[col].pending||state.errors[col])||Object.values(state.drafts).some(d=>['orders','expenses'].includes(d.collection))))report.notes.push('Есть неподтверждённые или не полностью синхронизированные данные. Сверьте отчёт после синхронизации.');
+   if(state.mode==='cloud'&&(['orders','expenses'].some(col=>!state.meta[col]||state.meta[col].fromCache||state.meta[col].pending||state.errors[col])||Object.values(state.drafts).some(d=>['orders','expenses'].includes(d.collection)))){
+     const warning='Есть неподтверждённые или не полностью синхронизированные данные. Сверьте отчёт после синхронизации.';
+     report.notes.push(warning);report.summary.cashWarning=[report.summary.cashWarning,warning].filter(Boolean).join(' ');
+   }
    state.financeReport=report;state.editor=null;state.page='financeReport';render();window.scrollTo(0,0);
  }catch(e){notify(e.message||'Не удалось сформировать отчёт.');}
 }
 function reportPeriodLabel(report){
  return report.from&&report.to?dateLabel(report.from)+' — '+dateLabel(report.to):report.from?'С '+dateLabel(report.from):report.to?'По '+dateLabel(report.to):'Всё время';
 }
+function renderReportSummary(r){
+ const s=r.summary;
+ return '<section class="report-summary"><div class="report-cash-hero"><div>Остаток в кассе на '+h(dateLabel(r.generatedDate))+'</div><strong>'+h(s.cashCurrent)+'</strong><div class="report-cash-closing"><span>На конец выбранного периода</span><b>'+h(s.cashClosing)+'</b></div></div>'+
+ '<p class="report-note">'+h(s.cashNote)+'</p>'+(s.cashWarning?'<p class="report-cash-warning">'+h(s.cashWarning)+'</p>':'')+
+ '<section class="report-section report-investment"><h3>Затраты на инструмент и оборудование</h3><div class="report-table-scroll"><table><thead><tr><th>Статья</th><th>За период</th><th>За всё время*</th></tr></thead><tbody>'+s.spendingRows.map(row=>'<tr><th scope="row">'+h(row[0])+'</th><td>'+h(row[1])+'</td><td>'+h(row[2])+'</td></tr>').join('')+'</tbody></table></div><p class="report-note">* До даты формирования отчёта. Включено в общие расходы, повторно не списывается.</p></section></section>';
+}
 function renderFinanceReport(){
  const r=state.financeReport;if(!r)return '<button class="nav-back" data-act="nav" data-page="finance">Финансы / касса</button>'+empty('!','Отчёт не сформирован','Выберите период в разделе финансов.');
  return '<div class="no-print"><button class="nav-back" data-act="nav" data-page="finance">Финансы / касса</button>'+heading('Финансовый отчёт','Внутренний документ для партнёров')+
  '<div class="compact-actions"><button class="btn primary" data-act="finance-pdf" data-target="save">Сохранить PDF</button><button class="btn secondary" data-act="finance-pdf" data-target="share">Поделиться</button></div><p class="muted small finance-note">Перед отправкой проверьте получателя: отчёт содержит внутренние финансовые данные.</p></div>'+
  '<article class="finance-report-paper"><div class="report-brand">ГБЦ ЦЕХ</div><h2>ФИНАНСОВЫЙ ОТЧЁТ</h2><p class="report-sub">Период: '+h(reportPeriodLabel(r))+'</p><p class="report-sub">Сформирован: '+h(dateLabel(r.generatedDate))+' · '+(r.basis==='accepted'?'По принятым заказам (прогноз)':'По выполненным заказам')+'</p>'+
+ renderReportSummary(r)+
  r.sections.map(section=>'<section class="report-section"><h3>'+h(section.title)+'</h3><div class="report-table-scroll"><table><thead><tr>'+section.columns.map(c=>'<th scope="col">'+h(c)+'</th>').join('')+'</tr></thead><tbody>'+section.rows.map(row=>'<tr>'+row.map((v,i)=>'<'+(i===0?'th scope="row"':'td')+'>'+h(v)+'</'+(i===0?'th':'td')+'>').join('')+'</tr>').join('')+'</tbody></table></div>'+(section.note?'<p class="report-note">'+h(section.note)+'</p>':'')+'</section>').join('')+
  (r.notes.length?'<section class="report-section"><h3>Примечания к данным</h3>'+r.notes.map(n=>'<p class="report-note">'+h(n)+'</p>').join('')+'</section>':'')+'</article>';
 }
@@ -483,7 +493,7 @@ function renderSettings(){
  return heading('Настройки','Аккаунт, база и резервное копирование')+cloudNotice()+
  '<div class="vstack"><div class="card"><div class="card-title">Аккаунт и синхронизация</div><div class="sumrow"><span>Режим</span><b>'+h(state.mode==='local'?'Локальная проверка':s[0])+'</b></div>'+(state.account?'<div class="divider"></div><p><b>'+h(state.account.name||'Аккаунт Google')+'</b></p><p class="muted">'+h(state.account.email||'')+'</p><button class="btn secondary block" style="margin-top:12px" data-act="logout">Выйти</button>':'<p class="muted" style="margin-top:10px">Google Firebase подключается в Android-сборке после настройки проекта. Эта проверочная версия не синхронизирует данные.</p>')+'</div>'+
  '<div class="card"><div class="card-title">Резервная копия</div><p class="muted">Выгрузите сохранённые заказы, предварительные заказ-наряды, клиентов, прайс, расходы и локальные черновики в JSON. Храните файл в защищённом месте; в нём могут быть персональные данные.</p><button class="btn secondary block" data-act="backup" style="margin-top:13px">Сохранить резервную копию</button>'+(state.mode==='local'?'<button class="btn secondary block" data-act="restore-backup">Восстановить из JSON</button>':'')+'</div>'+
- '<div class="card"><div class="card-title">О приложении <span class="pill">v1.14 α</span></div><p>ГБЦ ЦЕХ · Симферополь</p><p class="muted" style="margin-top:6px">Схема базы v1. Данные заказов независимы от версий приложения.</p><p class="muted" style="margin-top:8px">Восстановление из JSON доступно для локальной версии.</p></div></div>';
+ '<div class="card"><div class="card-title">О приложении <span class="pill">v1.15 α</span></div><p>ГБЦ ЦЕХ · Симферополь</p><p class="muted" style="margin-top:6px">Схема базы v1. Данные заказов независимы от версий приложения.</p><p class="muted" style="margin-top:8px">Восстановление из JSON доступно для локальной версии.</p></div></div>';
 }
 function renderPrint(){
  const o=getItem('orders',state.printId);if(!o)return empty('!','Заказ не найден','Вернитесь в список заказов.');
