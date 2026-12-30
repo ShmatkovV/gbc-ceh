@@ -14,7 +14,7 @@ o.payments=[{amount:5000,date:o.acceptedDate,note:'Аванс'}];o.costs=[{amoun
 assert.equal(C.balance(o),8600);assert.equal(C.directCosts(o),700);
 const e={...C.fresh(),name:'Расход',date:o.acceptedDate,amount:900,active:true};
 const r=C.report([o],[e],o.acceptedDate,o.acceptedDate);
-assert.deepEqual(r,{invoiced:13600,receipts:5000,orderCosts:700,overhead:900,withdrawals:0,netCash:3400,receivables:8600,orders:1});
+assert.deepEqual(r,{invoiced:13600,receipts:5000,orderCosts:700,overhead:900,withdrawals:0,contributions:0,loanPrincipal:0,loanInterest:0,netCash:3400,receivables:8600,orders:1});
 assert.equal(C.report([{...o,status:'Отменён'}],[],o.acceptedDate,o.acceptedDate).invoiced,0);
 assert.equal(C.report([{...o,status:'Отменён'}],[],o.acceptedDate,o.acceptedDate).receipts,5000);
 const changed=C.evolve(o,{...o,client:'Другой'});assert.equal(changed.revision,2);assert.equal(o.id,changed.id);assert.equal(o.createdAt,changed.createdAt);
@@ -250,3 +250,44 @@ console.log('PASS: ready-only issue, receipt, advance, debt, overpayment, zero p
  assert.throws(()=>C.validateExpense({...personal,amount:0}));
 }
 console.log('PASS: paid and issued only, dated profit, 50/50, personal withdrawals, shared expenses, partial payment, historical orders, overhead not double counted, period balance, missing cost guard.');
+
+// Workshop obligations and capital contributions: opening credit does not fabricate a cash receipt.
+{
+ const d1='2025-01-01',d2='2025-01-02',d3='2025-01-03',d4='2025-01-04';
+ assert.ok(C.EXPENSE_CATEGORIES.includes('Зарплата'));
+ assert.ok(C.EXPENSE_CATEGORIES.includes(C.LOAN_CATEGORY));
+ assert.ok(!C.EXPENSE_CATEGORIES.includes('Аренда')&&!C.EXPENSE_CATEGORIES.includes('Налоги и сборы'));
+ const loan=C.validateExpense({...C.fresh(),id:'loan-a',kind:'obligation',name:'Строительство цеха',amount:100000,priorPaid:10000,date:d1});
+ const second=C.validateExpense({...C.fresh(),id:'loan-b',kind:'obligation',name:'Оборудование',amount:50000,priorPaid:0,date:d1});
+ const deposit=C.validateExpense({...C.fresh(),kind:'contribution',partner:'Виктор',amount:20000,date:d2});
+ const deposit2=C.validateExpense({...C.fresh(),kind:'contribution',partner:'Тимур',amount:10000,date:d2});
+ const payment=C.validateExpense({...C.fresh(),kind:'shared',category:C.LOAN_CATEGORY,loanId:loan.id,amount:6000,principal:5000,date:d3});
+ const pay2=C.validateExpense({...C.fresh(),kind:'shared',category:C.LOAN_CATEGORY,loanId:second.id,amount:2000,principal:1000,date:d4});
+ const salary=C.validateExpense({...C.fresh(),kind:'shared',category:'Зарплата',amount:4000,date:d4});
+ const rows=[loan,second,deposit,deposit2,payment,pay2,salary];
+ assert.equal(C.validateExpenseRelations(rows),true);
+ assert.equal(C.financialAnalysis([],[loan,second]).cashNet,0);
+ assert.deepEqual(C.partnerLedger([],[loan,second]).accounts.map(a=>a.current),[0,0]);
+ let summary=C.obligationSummary(rows);
+ assert.equal(summary.total,150000);assert.equal(summary.paid,16000);assert.equal(summary.remaining,134000);assert.equal(summary.interest,2000);
+ assert.equal(summary.obligations.find(o=>o.id===loan.id).remaining,85000);
+ assert.equal(summary.obligations.find(o=>o.id===second.id).remaining,49000);
+ const a=C.financialAnalysis([],rows);
+ assert.equal(a.contributions,30000);assert.equal(a.loanPrincipal,6000);assert.equal(a.loanInterest,2000);
+ assert.equal(a.overhead,6000);assert.equal(a.profit,-6000);assert.equal(a.cashNet,18000);
+ const l=C.partnerLedger([],rows,d3,d4);
+ assert.deepEqual(l.accounts.map(a=>a.opening),[20000,10000]);assert.deepEqual(l.accounts.map(a=>a.shared),[6000,6000]);assert.deepEqual(l.accounts.map(a=>a.current),[14000,4000]);
+ assert.deepEqual(C.partnerLedger([],rows,d2,d2).accounts.map(a=>a.contributed),[20000,10000]);
+ assert.equal(C.obligationSummary(rows,d2).paid,10000);
+ assert.throws(()=>C.validateExpense({...payment,principal:7000}));
+ assert.throws(()=>C.validateExpense({...payment,loanId:''}));
+ assert.throws(()=>C.validateExpense({...deposit,partner:'Другой'}));
+ assert.throws(()=>C.validateExpenseRelations(rows.map(e=>e.id===loan.id?{...e,active:false}:e)),/действующим кредитом/);
+ assert.throws(()=>C.validateExpenseRelations(rows.map(e=>e.id===payment.id?{...e,amount:95000,principal:95000}:e)),/превышает остаток/);
+ assert.throws(()=>C.validateExpenseRelations(rows.map(e=>e.id===payment.id?{...e,date:'2024-12-31'}:e)),/раньше даты кредита/);
+ const voided=rows.map(e=>e.id===payment.id?{...e,active:false}:e);
+ assert.equal(C.obligationSummary(voided).remaining,139000);assert.equal(C.financialAnalysis([],voided).cashNet,24000);
+ const old=C.validateExpense({...C.fresh(),name:'Старая аренда',category:'Аренда',amount:1000,date:d1});
+ assert.equal(old.category,'Аренда');assert.equal(C.partnerLedger([],[old]).categories[0].category,'Аренда');
+}
+console.log('PASS: contributions, multiple workshop loans, opening debt and prior repayment, principal and interest, shared deduction, cancellation, period totals, legacy categories.');

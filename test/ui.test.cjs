@@ -363,3 +363,31 @@ a.click('nav',{page:'orders'});a.click('new-order');a.set('client','Провер
 a.click('add-money',{kind:'costs'});a.setMoney('costs',0,'category','Сторонние работы');a.setMoney('costs',0,'amount',600);a.click('save-order');
 assert.equal(local().orders.at(-1).costs[0].category,'Сторонние работы');
 console.log('PASS: partner dashboard, issue, individual payout, shared category dropdown, cash and period filter, persisted balances and order cost category.');
+
+// Loan and capital accounting in the cash section, including backup/reopen.
+storage.delete('gbc.ceh.preview.v1');a=env(false);a.click('nav',{page:'finance'});a.click('finance-view',{view:'cash'});
+a.click('new-expense');assert.match(a.rendered(),/value="Зарплата"/);assert.match(a.rendered(),/value="Погашение кредита"/);
+assert.doesNotMatch(a.rendered(),/value="Аренда"|value="Налоги и сборы"/);
+a.changeId('expense-category','Погашение кредита');assert.match(a.rendered(),/Сначала добавьте кредит/);a.click('nav',{page:'finance'});
+a.click('new-contribution');a.set('partner','Виктор');a.set('amount','20000');a.click('save-expense');assert.deepEqual(accountValues(),[20000,0]);
+a.click('new-contribution');a.set('partner','Тимур');a.set('amount','10000');a.click('save-expense');assert.deepEqual(accountValues(),[20000,10000]);
+a.click('new-obligation');a.set('name','Строительство цеха');a.set('amount','100000');a.set('priorPaid','10000');a.click('save-expense');
+assert.equal(local().expenses[2].kind,'obligation');assert.equal(local().expenses[2].priorPaid,10000);
+assert.deepEqual(accountValues(),[20000,10000]);assert.match(a.rendered(),/Остаток долга<\/span><strong class="money">90[\s\u00a0]000 ₽/);
+assert.match(a.rendered(),/Учтённый остаток сейчас<\/span><strong class="money">30[\s\u00a0]000 ₽/);
+const loanId=local().expenses[2].id;
+a.click('new-loan-payment',{id:loanId});assert.equal(a.getField('loanId'),loanId);assert.equal(a.getField('category'),'Погашение кредита');
+a.set('amount','6000');a.set('principal','7000');a.click('save-expense');assert.equal(local().expenses.length,3);
+a.set('principal','5000');a.click('save-expense');assert.equal(local().expenses[3].loanId,loanId);assert.equal(local().expenses[3].principal,5000);
+assert.deepEqual(accountValues(),[17000,7000]);assert.match(a.rendered(),/Остаток долга<\/span><strong class="money">85[\s\u00a0]000 ₽/);
+assert.match(a.rendered(),/Учтённый остаток сейчас<\/span><strong class="money">24[\s\u00a0]000 ₽/);
+assert.match(a.rendered(),/Личный взнос · Тимур/);assert.match(a.rendered(),/Погашен основной долг/);
+a.click('new-expense');a.set('category','Зарплата');a.set('amount','4000');a.click('save-expense');assert.deepEqual(accountValues(),[15000,5000]);
+a.click('open-expense',{id:loanId});a.set('amount','11000');a.click('save-expense');assert.equal(local().expenses[2].amount,100000);
+a.click('nav',{page:'finance'});assert.match(a.rendered(),/85[\s\u00a0]000 ₽/);
+const backupV112=JSON.stringify({...local(),mode:'local'});storage.delete('gbc.ceh.preview.v1');a=env(false);
+a.event({type:'backupImport',payload:backupV112});a.click('nav',{page:'finance'});a.click('finance-view',{view:'cash'});
+assert.deepEqual(accountValues(),[15000,5000]);assert.match(a.rendered(),/Остаток долга<\/span><strong class="money">85[\s\u00a0]000 ₽/);
+a.click('new-expense');a.changeId('expense-category','Погашение кредита');assert.match(a.rendered(),/name="loanId"/);a.set('loanId',loanId);a.set('amount','1000');a.set('principal','1000');a.click('save-expense');
+assert.deepEqual(accountValues(),[14500,4500]);assert.match(a.rendered(),/Остаток долга<\/span><strong class="money">84[\s\u00a0]000 ₽/);
+console.log('PASS: category changes, contributions by partner, credit opening, repayment validation, debt and cash, payroll, backup restore, repayment via dropdown.');
