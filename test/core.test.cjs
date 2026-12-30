@@ -14,7 +14,7 @@ o.payments=[{amount:5000,date:o.acceptedDate,note:'Аванс'}];o.costs=[{amoun
 assert.equal(C.balance(o),8600);assert.equal(C.directCosts(o),700);
 const e={...C.fresh(),name:'Расход',date:o.acceptedDate,amount:900,active:true};
 const r=C.report([o],[e],o.acceptedDate,o.acceptedDate);
-assert.deepEqual(r,{invoiced:13600,receipts:5000,orderCosts:700,overhead:900,netCash:3400,receivables:8600,orders:1});
+assert.deepEqual(r,{invoiced:13600,receipts:5000,orderCosts:700,overhead:900,withdrawals:0,netCash:3400,receivables:8600,orders:1});
 assert.equal(C.report([{...o,status:'Отменён'}],[],o.acceptedDate,o.acceptedDate).invoiced,0);
 assert.equal(C.report([{...o,status:'Отменён'}],[],o.acceptedDate,o.acceptedDate).receipts,5000);
 const changed=C.evolve(o,{...o,client:'Другой'});assert.equal(changed.revision,2);assert.equal(o.id,changed.id);assert.equal(o.createdAt,changed.createdAt);
@@ -199,3 +199,54 @@ for(const value of [-1,0.5,'','abc'])assert.throws(()=>C.issueOrder(issueReady,v
 assert.throws(()=>C.issueOrder(issueResult,1));
 assert.throws(()=>C.issueOrder({...issueReady,status:'В работе'},1));
 console.log('PASS: ready-only issue, receipt, advance, debt, overpayment, zero payment and immutable inputs.');
+
+// Partner balances are actual accumulated earnings, not a division of period cash.
+{
+ const d1='2025-01-01',d2='2025-01-02',d3='2025-01-03',d4='2025-01-04';
+ const ready=C.validateOrder({...C.blankOrder(),id:'ledger-order',number:1,client:'Клиент',acceptedDate:d1,completedDate:d1,status:'Готов',lines:[{...C.snapshotLine({id:'lab',name:'Работа',price:5000}),workDone:true}]});
+ const balances=l=>l.accounts.map(a=>a.current);
+ assert.deepEqual(balances(C.partnerLedger([ready],[])),[0,0]);
+ const issued=C.issueOrder(ready,5000,d2);
+ assert.equal(issued.issuedDate,d2);
+ assert.deepEqual(balances(C.partnerLedger([issued],[])),[2500,2500]);
+ const personal=C.validateExpense({...C.fresh(),kind:'withdrawal',partner:'Виктор',date:d3,amount:1000,name:''});
+ assert.equal(personal.name,'Выдача Виктор');assert.equal(personal.category,'Личная выдача');
+ assert.deepEqual(balances(C.partnerLedger([issued],[personal])),[1500,2500]);
+ let result=C.financialAnalysis([issued],[personal]);
+ assert.equal(result.profit,5000);assert.equal(result.overhead,0);assert.equal(result.withdrawals,1000);assert.equal(result.cashNet,4000);
+ const shared=C.validateExpense({...C.fresh(),kind:'shared',category:'Оборудование',date:d4,amount:1000,name:''});
+ assert.equal(shared.name,'Оборудование');
+ let ledger=C.partnerLedger([issued],[personal,shared],d4,d4);
+ assert.deepEqual(balances(ledger),[1000,2000]);
+ assert.deepEqual(ledger.accounts.map(a=>a.opening),[1500,2500]);
+ assert.deepEqual(ledger.accounts.map(a=>a.shared),[500,500]);
+ assert.deepEqual(ledger.accounts.map(a=>a.closing),[1000,2000]);
+ assert.deepEqual(ledger.categories,[{category:'Оборудование',amount:1000}]);
+ result=C.financialAnalysis([issued],[personal,shared]);
+ assert.equal(result.overhead,1000);assert.equal(result.withdrawals,1000);assert.equal(result.profit,4000);assert.equal(result.cashNet,3000);
+ assert.deepEqual(balances(C.partnerLedger([issued],[{...personal,active:false},{...shared,active:false}])),[2500,2500]);
+ const partPaid=C.issueOrder(ready,2500,d2);
+ assert.deepEqual(balances(C.partnerLedger([partPaid],[])),[0,0]);
+ assert.equal(C.partnerLedger([partPaid],[]).pending.unpaid,1);
+ const later={...partPaid,payments:[{date:d3,amount:2500},...partPaid.payments]};
+ assert.equal(C.fullPaymentDate(later),d3);
+ assert.deepEqual(balances(C.partnerLedger([later],[],'','',d2)),[0,0]);
+ assert.equal(C.partnerLedger([later],[],d2,d2).grossProfit,0);
+ assert.equal(C.partnerLedger([later],[],d3,d3).grossProfit,5000);
+ assert.deepEqual(balances(C.partnerLedger([{...ready,payments:issued.payments}],[])),[0,0]);
+ assert.deepEqual(balances(C.partnerLedger([C.issueOrder(ready,6000,d2)],[])),[2500,2500]);
+ const historical={...issued,issuedDate:''};
+ assert.equal(C.partnerLedger([historical],[]).pending.legacy,1);
+ assert.equal(C.partnerLedger([historical],[]).entries[0].date,d2);
+ const withPart={...issued,lines:[...issued.lines,{...C.snapshotLine({name:'Деталь',price:1000}),kind:'part',purchasePrice:null}],payments:[{date:d2,amount:6000}]};
+ assert.equal(C.partnerLedger([withPart],[]).pending.unpriced,1);
+ assert.deepEqual(balances(C.partnerLedger([withPart],[])),[0,0]);
+ withPart.lines[1].purchasePrice=500;
+ withPart.costs=[{date:d2,amount:500,category:'Материалы'}];
+ assert.deepEqual(balances(C.partnerLedger([withPart],[])),[2500,2500]);
+ assert.deepEqual(balances(C.partnerLedger([issued],[{...shared,amount:1}])),[2499.5,2499.5]);
+ assert.deepEqual(balances(C.partnerLedger([issued],[{...personal,partner:'Тимур'}])),[2500,1500]);
+ assert.throws(()=>C.validateExpense({...personal,partner:'Другой'}));
+ assert.throws(()=>C.validateExpense({...personal,amount:0}));
+}
+console.log('PASS: paid and issued only, dated profit, 50/50, personal withdrawals, shared expenses, partial payment, historical orders, overhead not double counted, period balance, missing cost guard.');

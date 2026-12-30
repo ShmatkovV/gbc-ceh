@@ -1,6 +1,11 @@
 (function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory();else root.GBC=factory();})(typeof globalThis!=='undefined'?globalThis:this,function(){
 'use strict';
 const ESTIMATE_STATUSES=['Черновик','На согласовании','Согласован'];
+const PARTNERS=['Виктор','Тимур'];
+const EXPENSE_CATEGORIES=['Оборудование','Инструмент','Расходные материалы','Аренда','Коммунальные услуги','Транспорт и доставка','Ремонт и обслуживание','Налоги и сборы','Прочее'];
+const DIRECT_COST_CATEGORIES=['Материалы','Сторонние работы','Расходные материалы','Транспорт и доставка','Прочее'];
+const expenseKind=e=>e.kind==='withdrawal'?'withdrawal':'shared';
+const expenseCategory=(value,categories=EXPENSE_CATEGORIES)=>categories.includes(value)?value:'Прочее';
 const SCHEMA=1,STATUSES=['Принят','Дефектовка','Ожидает согласования','В работе','Ожидает запчасти','Готов','Выдан','Отменён'];
 const CATALOG=[
  ['wash','Мойка ГБЦ','ГБЦ',1500,'Подготовка'],
@@ -27,7 +32,7 @@ const payments=(o)=> (o.payments||[]).reduce((s,p)=>s+integer(p.amount),0);
 const directCosts=(o)=> (o.costs||[]).reduce((s,p)=>s+integer(p.amount),0);
 const orderTotal=o=>totalLines(o.lines||[]);
 const balance=o=>orderTotal(o)-payments(o);
-const blankOrder=()=>({...fresh(),number:null,acceptedDate:localDay(),dueDate:'',completedDate:'',clientId:null,client:'',phone:'',messengers:[],car:'',engine:'',vin:'',detail:'ГБЦ',status:'Принят',notes:'',diagnostics:'',lines:[],payments:[],costs:[]});
+const blankOrder=()=>({...fresh(),number:null,acceptedDate:localDay(),dueDate:'',completedDate:'',issuedDate:'',clientId:null,client:'',phone:'',messengers:[],car:'',engine:'',vin:'',detail:'ГБЦ',status:'Принят',notes:'',diagnostics:'',lines:[],payments:[],costs:[]});
 const lineKind=l=>l.kind==='part'?'part':l.kind==='work'||(!l.kind&&!!l.serviceId)?'work':'unknown';
 const hasPurchase=l=>l.purchasePrice!==null&&l.purchasePrice!==undefined&&l.purchasePrice!==''&&Number.isSafeInteger(Number(l.purchasePrice))&&Number(l.purchasePrice)>=0&&Number(l.purchasePrice)<=1000000000;
 const isDone=o=>['Готов','Выдан'].includes(o.status);
@@ -88,9 +93,11 @@ function validateOrder(o){
  Object.assign(next,reconcileWorkStatus(next));
  next.completedDate=isDone(next)?String(next.completedDate||''):'';
  if(next.completedDate&&!inPeriod(next.completedDate,next.acceptedDate,localDay()))throw Error('Дата выполнения должна быть от даты приёмки до сегодняшнего дня');
+ next.issuedDate=next.status==='Выдан'?String(next.issuedDate||''):'';
+ if(next.issuedDate&&!inPeriod(next.issuedDate,next.acceptedDate,localDay()))throw Error('Неверная дата выдачи');
  if(next.lines.length>500)throw Error('В заказе не более 500 строк');
  if(next.lines.some(l=>l.quantity===0))throw new Error('Количество работ должно быть больше нуля');
- for(const k of ['payments','costs'])next[k]=(next[k]||[]).map(p=>({...p,amount:integer(p.amount,'Сумма'),date:p.date||localDay(),note:String(p.note||'').slice(0,200)})).filter(p=>p.amount>0);
+ for(const k of ['payments','costs'])next[k]=(next[k]||[]).map(p=>({...p,amount:integer(p.amount,'Сумма'),date:p.date||localDay(),note:String(p.note||'').slice(0,200),...(k==='costs'?{category:expenseCategory(p.category,DIRECT_COST_CATEGORIES)}:{})})).filter(p=>p.amount>0);
  return next;
 }
 const blankEstimate=()=>({...blankOrder(),status:'Черновик',convertedOrderId:null});
@@ -107,8 +114,8 @@ function validateEstimate(o){
 function issueOrder(o,amount,date=localDay()){
  if(o.status!=='Готов')throw Error('Выдать можно только готовый заказ');
  const sum=integer(amount,'Оплата клиента');
- if(!validDate(date))throw Error('Неверная дата оплаты');
- const next={...o,status:'Выдан',payments:(o.payments||[]).map(p=>({...p}))};
+ if(!inPeriod(date,o.acceptedDate,localDay()))throw Error('Неверная дата оплаты / выдачи');
+ const next={...o,status:'Выдан',issuedDate:date,payments:(o.payments||[]).map(p=>({...p}))};
  if(sum>0)next.payments.push({id:uid(),date,amount:sum,note:'Оплата при выдаче'});
  return validateOrder(next);
 }
@@ -159,7 +166,7 @@ function financialAnalysis(orders,expenses,from='',to='',basis='completed'){
    if(!inPeriod(l.purchasePaidDate)){purchasesWithoutDate++;continue;}
    if(inPeriod(l.purchasePaidDate,from,to))paidPurchases+=amount;
  }
- return {...base,...sums,picked,undatedCompleted,partMargin,profit,partnerShare:profit===null?null:Math.max(profit,0)/2,paidPurchases,purchasesWithoutDate,unknownPurchaseAll,cashNet:base.receipts-base.orderCosts-base.overhead-paidPurchases};
+ return {...base,...sums,picked,undatedCompleted,partMargin,profit,partnerShare:profit===null?null:Math.max(profit,0)/2,paidPurchases,purchasesWithoutDate,unknownPurchaseAll,cashNet:base.receipts-base.orderCosts-base.overhead-base.withdrawals-paidPurchases};
 }
 const estimateTotals=o=>{const works=totalLines((o.lines||[]).filter(l=>l.kind!=='part')),parts=totalLines((o.lines||[]).filter(l=>l.kind==='part'));return {works,parts,total:works+parts};};
 function orderFromEstimate(estimate){
@@ -176,9 +183,71 @@ function report(orders,expenses,from='',to=''){
  const invoiced=noncancel.filter(o=>matchDate(o.acceptedDate)).reduce((s,o)=>s+orderTotal(o),0);
  const receipts=orders.flatMap(o=>o.payments||[]).filter(p=>matchDate(p.date)).reduce((s,p)=>s+integer(p.amount),0);
  const orderCosts=orders.flatMap(o=>o.costs||[]).filter(p=>matchDate(p.date)).reduce((s,p)=>s+integer(p.amount),0);
- const overhead=expenses.filter(e=>e.active!==false&&matchDate(e.date)).reduce((s,e)=>s+integer(e.amount),0);
+ const activeExpenses=expenses.filter(e=>e.active!==false&&matchDate(e.date));
+ const overhead=activeExpenses.filter(e=>expenseKind(e)==='shared').reduce((s,e)=>s+integer(e.amount),0);
+ const withdrawals=activeExpenses.filter(e=>expenseKind(e)==='withdrawal').reduce((s,e)=>s+integer(e.amount),0);
  const receivables=noncancel.reduce((s,o)=>s+Math.max(0,balance(o)),0);
- return {invoiced,receipts,orderCosts,overhead,netCash:receipts-orderCosts-overhead,receivables,orders:noncancel.filter(o=>matchDate(o.acceptedDate)).length};
+ return {invoiced,receipts,orderCosts,overhead,withdrawals,netCash:receipts-orderCosts-overhead-withdrawals,receivables,orders:noncancel.filter(o=>matchDate(o.acceptedDate)).length};
+}
+
+/** Shared expenditure and actual personal withdrawal are different accounting entries. */
+function validateExpense(e){
+ const kind=expenseKind(e),amount=integer(e.amount,'Сумма');
+ if(!validDate(e.date))throw Error('Укажите корректную дату');
+ if(kind==='withdrawal'&&(!PARTNERS.includes(e.partner)||amount<=0))throw Error('Выберите партнёра и укажите сумму выдачи больше нуля');
+ return {...e,kind,category:kind==='shared'?expenseCategory(e.category):'Личная выдача',
+   partner:kind==='withdrawal'?e.partner:null,
+   name:kind==='withdrawal'?(String(e.name||'').trim().slice(0,200)||'Выдача '+e.partner):(String(e.name||'').trim().slice(0,200)||expenseCategory(e.category)),
+   amount,active:e.active!==false};
+}
+/** Date of payment of the entire order total (not including a customer's overpayment). */
+function fullPaymentDate(o,today=localDay()){
+ const target=orderTotal(o);
+ if(target===0)return '';
+ let total=0;
+ const rows=(o.payments||[]).filter(p=>inPeriod(p.date,'',today)).slice().sort((a,b)=>a.date.localeCompare(b.date));
+ for(const p of rows){total+=integer(p.amount);if(total>=target)return p.date;}
+ return null;
+}
+/** Account credits use confirmed issued and fully paid orders. An old issued
+ * order without an exact issuance date has a clearly marked dated estimate. */
+function partnerLedger(orders,expenses,from='',to='',today=localDay()){
+ if(!validDate(today)||(from&&!validDate(from))||(to&&!validDate(to))||(from&&to&&from>to))throw Error('Проверьте границы периода');
+ const entries=[],pending={unpaid:0,unpriced:0,undated:0,legacy:0};
+ for(const o of orders){
+   if(o.status!=='Выдан')continue;
+   if(balance(o)>0){pending.unpaid++;continue;}
+   const payDate=fullPaymentDate(o,today);
+   if(payDate===null){pending.undated++;continue;}
+   const dates=[o.issuedDate,o.completedDate,payDate].filter(d=>inPeriod(d,'',today));
+   if(!dates.length||!inPeriod(o.issuedDate,'',today)&&!inPeriod(o.completedDate,'',today)&&!payDate){pending.undated++;continue;}
+   const date=dates.sort().at(-1);
+   const m=orderMoney(o);
+   if(m.profit===null){pending.unpriced++;continue;}
+   const estimated=!inPeriod(o.issuedDate,'',today);
+   if(estimated)pending.legacy++;
+   entries.push({type:'profit',id:o.id,date,amount:m.profit,vik:m.profit/2,tim:m.profit/2,estimated,number:o.number,client:o.client});
+ }
+ for(const e of expenses){
+   if(e.active===false||!inPeriod(e.date,'',today))continue;
+   const amount=integer(e.amount),kind=expenseKind(e);
+   if(kind==='withdrawal'){
+     if(!PARTNERS.includes(e.partner)){pending.undated++;continue;}
+     entries.push({type:'withdrawal',id:e.id,date:e.date,amount,partner:e.partner,name:e.name,vik:e.partner==='Виктор'?-amount:0,tim:e.partner==='Тимур'?-amount:0});
+   }else entries.push({type:'shared',id:e.id,date:e.date,amount,category:expenseCategory(e.category),name:e.name,vik:-amount/2,tim:-amount/2});
+ }
+ const selected=entries.filter(e=>inPeriod(e.date,from,to)).sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id));
+ const before=from?entries.filter(e=>e.date<from):[];
+ const sums=(list,key)=>list.reduce((s,e)=>s+e[key],0);
+ const byPartner=(name,key)=>{
+   const opening=sums(before,key),delta=sums(selected,key);
+   return {name,current:sums(entries,key),opening,credits:sums(selected.filter(e=>e.type==='profit'),key),shared:-sums(selected.filter(e=>e.type==='shared'),key),withdrawn:-sums(selected.filter(e=>e.type==='withdrawal'),key),closing:opening+delta};
+ };
+ const shared=selected.filter(e=>e.type==='shared');
+ const categories=EXPENSE_CATEGORIES.map(category=>({category,amount:sums(shared.filter(e=>e.category===category),'amount')})).filter(e=>e.amount>0);
+ return {accounts:[byPartner('Виктор','vik'),byPartner('Тимур','tim')],entries:selected,pending,categories,
+   grossProfit:sums(selected.filter(e=>e.type==='profit'),'amount'),sharedTotal:sums(shared,'amount'),
+   withdrawalTotal:sums(selected.filter(e=>e.type==='withdrawal'),'amount')};
 }
 const normalizeName=s=>String(s||'').trim().toLocaleLowerCase('ru-RU').replace(/\s+/g,' ');
 function phoneKey(s){
@@ -316,5 +385,5 @@ function knownMessengers(phone,clientId,clients){
  return contacts.length===1?allowedMessengers(contacts[0].messengers||[],[phone]):[];
 }
 
-return {SCHEMA,STATUSES,ESTIMATE_STATUSES,CATALOG,timestamp,localDay,uid,integer,title,fresh,evolve,defaultPrices,snapshotLine,totalLines,payments,directCosts,orderTotal,balance,blankOrder,validateOrder,issueOrder,blankEstimate,validateEstimate,estimateTotals,orderFromEstimate,validatePrice,report,lineKind,hasPurchase,isDone,inPeriod,orderMoney,periodRange,financialAnalysis,normalizeName,phoneKey,dialNumber,phoneList,blankClient,validateClient,clientFromRecord,clientProjection,phoneCandidates,matchClient,clientMatches,clientHistory,vinKey,validVin,lookupVin,MESSENGER_CHANNELS,MESSENGER_STATES,mergeMessengers,messengerForPhone,setMessenger,allowedMessengers,knownMessengers,workIsDone,materializeChecklist,workProgress,reconcileWorkStatus,toggleWork};
+return {SCHEMA,STATUSES,ESTIMATE_STATUSES,CATALOG,PARTNERS,EXPENSE_CATEGORIES,DIRECT_COST_CATEGORIES,expenseKind,expenseCategory,validateExpense,fullPaymentDate,partnerLedger,timestamp,localDay,uid,integer,title,fresh,evolve,defaultPrices,snapshotLine,totalLines,payments,directCosts,orderTotal,balance,blankOrder,validateOrder,issueOrder,blankEstimate,validateEstimate,estimateTotals,orderFromEstimate,validatePrice,report,lineKind,hasPurchase,isDone,inPeriod,orderMoney,periodRange,financialAnalysis,normalizeName,phoneKey,dialNumber,phoneList,blankClient,validateClient,clientFromRecord,clientProjection,phoneCandidates,matchClient,clientMatches,clientHistory,vinKey,validVin,lookupVin,MESSENGER_CHANNELS,MESSENGER_STATES,mergeMessengers,messengerForPhone,setMessenger,allowedMessengers,knownMessengers,workIsDone,materializeChecklist,workProgress,reconcileWorkStatus,toggleWork};
 });

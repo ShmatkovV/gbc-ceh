@@ -339,3 +339,27 @@ a.changeId('price-category','');a.inputId('price-category-custom','Другая 
 a.set('name','Проверка клапана');a.set('price',100);a.click('save-price');
 assert.equal(local().priceItems.find(p=>p.name==='Проверка клапана').category,'Клапаны');
 console.log('PASS: existing, standard and new service categories; selection persistence, blank rejection and grouping.');
+
+// Actual accumulated partner accounts; cash and expenses remain independent of analysis.
+storage.delete('gbc.ceh.preview.v1');a=env(false);
+a.click('new-order');a.set('client','Учёт партнёров');a.click('add-custom',{kind:'work'});a.setLine(0,'name','Работа');a.setLine(0,'price',5000);
+a.click('save-order');a.click('toggle-work',{i:'0'});
+const ledgerId=local().orders[0].id;
+const accountValues=()=>Array.from(a.rendered().matchAll(/class="account-balance money">([^<]+)</g),m=>Number(m[1].replace(/[^\d.,-]/g,'').replace(',','.')));
+a.click('nav',{page:'finance'});assert.deepEqual(accountValues(),[0,0]);
+a.click('open-order',{id:ledgerId});a.click('issue-order');assert.equal(a.map['issue-amount'].value,'5000');a.click('confirm-issue');
+assert.ok(local().orders[0].issuedDate);
+a.click('nav',{page:'finance'});assert.deepEqual(accountValues(),[2500,2500]);
+a.click('new-withdrawal',{partner:'Виктор'});assert.equal(a.getField('partner'),'Виктор');a.set('amount','1000');a.click('save-expense');
+assert.equal(local().expenses[0].kind,'withdrawal');assert.equal(local().expenses[0].partner,'Виктор');assert.deepEqual(accountValues(),[1500,2500]);
+a.click('new-expense');assert.match(a.rendered(),/<select name="category"/);a.set('category','Оборудование');a.set('amount','1000');a.click('save-expense');
+assert.equal(local().expenses[1].kind,'shared');assert.equal(local().expenses[1].category,'Оборудование');assert.deepEqual(accountValues(),[1000,2000]);
+a.click('finance-view',{view:'cash'});assert.match(a.rendered(),/История начислений и списаний/);assert.match(a.rendered(),/Личная выдача · Виктор/);assert.match(a.rendered(),/Оборудование/);
+assert.match(a.rendered(),/Учтённый остаток сейчас<\/span><strong class="money">3[\s\u00a0]000 ₽/);
+a.click('report-period',{period:'today'});assert.deepEqual(accountValues(),[1000,2000]);
+a.changeId('report-from','2020-01-01');a.changeId('report-to','2020-12-31');assert.deepEqual(accountValues(),[1000,2000]);assert.match(a.rendered(),/Нет операций за этот период/);
+a=env(false);a.click('nav',{page:'finance'});assert.deepEqual(accountValues(),[1000,2000]);
+a.click('nav',{page:'orders'});a.click('new-order');a.set('client','Проверка статьи');a.click('add-custom',{kind:'work'});a.setLine(0,'name','Работа');a.setLine(0,'price',5000);
+a.click('add-money',{kind:'costs'});a.setMoney('costs',0,'category','Сторонние работы');a.setMoney('costs',0,'amount',600);a.click('save-order');
+assert.equal(local().orders.at(-1).costs[0].category,'Сторонние работы');
+console.log('PASS: partner dashboard, issue, individual payout, shared category dropdown, cash and period filter, persisted balances and order cost category.');

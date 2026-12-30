@@ -15,7 +15,7 @@ price:'<path d="M3 3h9l9 9-9 9-9-9z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
 finance:'<path d="M3 20h18M5 16v-6m7 6V4m7 12V8"/>',
 settings:'<circle cx="12" cy="12" r="3"/><path d="M3 10v4l3 .5 1.5 2.5L6 20l3 2 2-2h2l2 2 3-2-1.5-3 1.5-2.5L21 14v-4l-3-.5L16.5 7 18 4l-3-2-2 2h-2L9 2 6 4l1.5 3L6 9.5z"/>'
 };
-const state={mode:bridge?'loading':'local',account:null,page:'orders',data:{orders:[],estimates:[],clients:[],priceItems:[],expenses:[]},meta:{},drafts:{},sending:new Set(),filter:'all',search:'',priceSearch:'',clientSearch:'',clientId:null,messengerIcons:{},editor:null,reportFrom:C.localDay().slice(0,7)+'-01',reportTo:C.localDay(),reportPreset:'month',reportBasis:'completed',printId:null,estimateId:null,converting:new Set(),errors:{},localWarning:''};
+const state={mode:bridge?'loading':'local',account:null,page:'orders',data:{orders:[],estimates:[],clients:[],priceItems:[],expenses:[]},meta:{},drafts:{},sending:new Set(),filter:'all',search:'',priceSearch:'',clientSearch:'',clientId:null,messengerIcons:{},editor:null,reportFrom:C.localDay().slice(0,7)+'-01',reportTo:C.localDay(),reportPreset:'month',reportBasis:'completed',financeView:'analysis',printId:null,estimateId:null,converting:new Set(),errors:{},localWarning:''};
 const KEY='gbc.ceh.preview.v1';
 let toastTimer;
 function notify(s){const el=$('#toast');el.textContent=s;el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,5500);}
@@ -172,7 +172,7 @@ function renderOrderView(){
  (locked?banner('Заказ ожидает синхронизации. Откройте черновик в журнале.','bad'):'')+
  '<div class="vstack compact-order"><section class="card compact-card"><div class="row between"><div class="grow"><h2>'+h(o.client)+'</h2><p class="muted">'+h([o.car,o.engine,o.detail].filter(Boolean).join(' · '))+'</p></div>'+(o.clientId?'<button class="btn light smallbtn" data-act="client-view" data-id="'+h(o.clientId)+'">Карточка клиента</button>':'')+'</div>'+
  phones.map(phone=>'<div class="compact-phone"><b>'+h(phone)+'</b>'+dialButton(phone)+'</div>').join('')+
- (o.vin?'<p class="muted small">VIN: '+h(o.vin)+'</p>':'')+(o.dueDate?'<p class="muted small">Срок: '+dateLabel(o.dueDate)+'</p>':'')+
+ (o.issuedDate?'<p class="muted small">Выдан: '+dateLabel(o.issuedDate)+'</p>':'')+(o.vin?'<p class="muted small">VIN: '+h(o.vin)+'</p>':'')+(o.dueDate?'<p class="muted small">Срок: '+dateLabel(o.dueDate)+'</p>':'')+
  (o.notes?'<details><summary>Примечания</summary><p class="preserve-notes">'+h(o.notes)+'</p></details>':'')+
  shareControls('orders',o.id)+'</section>'+
  '<section class="card compact-card"><div class="card-title">Работы <span>'+workProgressText(o)+'</span></div>'+
@@ -261,7 +261,13 @@ function inputLine(l,i){
  (part?'<div class="part-inputs">'+input('quantity','Кол-во, шт.',l.quantity,'max="10000"')+input('purchasePrice','Входная, ₽/шт.',l.purchasePrice,'placeholder="Не указана"')+input('price','Продажная, ₽/шт.',l.price)+'</div><div class="part-summary"><span>Себестоимость <b id="line-cost-'+i+'">'+(C.hasPurchase(l)?fmt(qty*Number(l.purchasePrice)):'—')+'</b></span><span>Маржа <b id="line-margin-'+i+'">'+(C.hasPurchase(l)?fmt(qty*(price-Number(l.purchasePrice))):'—')+'</b></span><span>Клиенту <b class="money" id="line-total-'+i+'">'+fmt(qty*price)+'</b></span></div>':
  '<div class="line-inputs">'+input('quantity','Кол-во, шт.',l.quantity,'max="10000"')+input('price','Цена, ₽',l.price)+'<b class="money" id="line-total-'+i+'">'+fmt(qty*price)+'</b></div>')+'</div>';
 }
-function moneyEntry(p,i,k){return '<div class="line-item"><div class="row between"><label class="field grow"><span>Дата</span><input type="date" data-moneykind="'+k+'" data-i="'+i+'" data-field="date" value="'+h(p.date)+'"></label><button class="iconbtn" data-act="remove-money" data-kind="'+k+'" data-i="'+i+'" aria-label="Убрать запись">×</button></div><div class="formgrid" style="margin-top:8px"><label class="field"><span>Сумма, ₽</span><input type="number" step="1" min="0" inputmode="numeric" data-moneykind="'+k+'" data-i="'+i+'" data-field="amount" value="'+h(p.amount)+'"></label><label class="field"><span>Назначение</span><input data-moneykind="'+k+'" data-i="'+i+'" data-field="note" value="'+h(p.note)+'"></label></div></div>';}
+function moneyEntry(p,i,k){
+ const attr=' data-moneykind="'+k+'" data-i="'+i+'" data-field="';
+ const category=C.expenseCategory(p.category,C.DIRECT_COST_CATEGORIES);
+ return '<div class="line-item"><div class="row between"><label class="field grow"><span>Дата</span><input type="date"'+attr+'date" value="'+h(p.date)+'"></label><button class="iconbtn" data-act="remove-money" data-kind="'+k+'" data-i="'+i+'" aria-label="Убрать запись">×</button></div><div class="formgrid" style="margin-top:8px"><label class="field"><span>Сумма, ₽</span><input type="number" step="1" min="0" inputmode="numeric"'+attr+'amount" value="'+h(p.amount)+'"></label>'+
+ (k==='costs'?'<label class="field"><span>Статья расхода</span><select'+attr+'category">'+C.DIRECT_COST_CATEGORIES.map(c=>'<option value="'+h(c)+'"'+(category===c?' selected':'')+'>'+h(c)+'</option>').join('')+'</select></label>':'')+
+ '<label class="field'+(k==='costs'?' full':'')+'"><span>Назначение</span><input'+attr+'note" value="'+h(p.note)+'"></label></div></div>';
+}
 function renderOrderEditor(){
  const ed=state.editor,o=ed.value;if(ed.quickPending)return renderQuickPending(ed);
  const prices=state.data.priceItems.filter(p=>p.active).sort((a,b)=>a.name.localeCompare(b.name,'ru'));
@@ -355,44 +361,82 @@ function periodFilter(){
  return '<div class="card finance-filter"><div class="card-title">Период отчёта</div><div class="period-chips">'+presets.map(([k,label])=>'<button class="chip '+(state.reportPreset===k?'active':'')+'" data-act="report-period" data-period="'+k+'">'+label+'</button>').join('')+'</div><div class="formgrid"><label class="field"><span>С</span><input type="date" id="report-from" value="'+h(state.reportFrom)+'"></label><label class="field"><span>По</span><input type="date" id="report-to" value="'+h(state.reportTo)+'"></label></div><p class="muted small">Период включительно. Пустая дата — без ограничения.</p></div>';
 }
 const financeRow=(label,value,extra='')=>'<div class="sumrow"><span>'+h(label)+'</span><b class="money '+extra+'">'+(value===null?'Не рассчитано':h(fmt(value)))+'</b></div>';
+function partnerAccountCards(ledger){
+ return '<section class="card account-panel"><div class="card-title">Накопительные счета <span class="muted small">За всё время</span></div><div class="account-grid">'+ledger.accounts.map(a=>'<div class="account-tile"><div class="muted small">'+h(a.name)+' · 50%</div><strong class="account-balance money">'+fmt(a.current)+'</strong><button class="btn secondary block smallbtn" data-act="new-withdrawal" data-partner="'+h(a.name)+'">Выдать</button></div>').join('')+'</div><p class="muted small finance-note">Начисление после выдачи и полной оплаты. Общие расходы уменьшают оба счёта поровну; личная выдача — только счёт получателя.</p>'+
+ (ledger.pending.unpriced||ledger.pending.undated||ledger.pending.unpaid?banner('Не начислено: '+[ledger.pending.unpaid?ledger.pending.unpaid+' с долгом':'',ledger.pending.unpriced?ledger.pending.unpriced+' без полной себестоимости':'',ledger.pending.undated?ledger.pending.undated+' без достоверной даты / данных':''].filter(Boolean).join(', ')+'.',''):'')+
+ (ledger.pending.legacy?'<p class="muted small finance-note">У '+ledger.pending.legacy+' старых выданных заказов без даты выдачи начисление отнесено к более поздней дате выполнения / полной оплаты.</p>':'')+
+ '</section>';
+}
+function partnerPeriod(ledger){
+ return '<section class="card"><div class="card-title">Движение накопительных счетов</div><div class="account-period-table"><div></div><b>Виктор</b><b>Тимур</b>'+
+ [['На начало','opening',false],['Начислено по заказам','credits',false],['Общие списания','shared',true],['Личные выдачи','withdrawn',true],['На конец','closing',false]].map(([label,key,negative])=>'<span>'+h(label)+'</span>'+ledger.accounts.map(a=>'<b class="money'+(key==='closing'?' account-period-end':'')+'">'+fmt(negative?-a[key]:a[key])+'</b>').join('')).join('')+'</div><p class="muted small finance-note">Результат оплаченных и выданных заказов: '+fmt(ledger.grossProfit)+'. Общие списания за период: '+fmt(ledger.sharedTotal)+'.</p></section>';
+}
+function renderExpenseHistory(ledger){
+ const expenses=state.data.expenses.filter(e=>C.inPeriod(e.date,state.reportFrom,state.reportTo)).slice().sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id));
+ return '<section class="card"><div class="card-title">Расходы по статьям</div>'+
+ (ledger.categories.length?ledger.categories.map(e=>financeRow(e.category,e.amount)).join(''):'<p class="muted small">Нет общих расходов за период.</p>')+
+ '<div class="divider"></div>'+financeRow('Общие расходы всего',ledger.sharedTotal)+financeRow('Списано с каждого',ledger.sharedTotal/2)+'</section>'+
+ '<section><h2 class="finance-section-title">Расходы и выдачи за период</h2>'+
+ (expenses.length?'<div class="card flush">'+expenses.map(e=>'<div class="price-row"><div class="grow"><b>'+h(C.expenseKind(e)==='withdrawal'?'Выдача · '+e.partner:C.expenseCategory(e.category))+'</b><span class="muted">'+h(e.name)+' · '+dateLabel(e.date)+(e.active===false?' · отменено':'')+'</span></div><b class="money">'+fmt(e.amount)+'</b><button class="btn secondary smallbtn" data-act="open-expense" data-id="'+h(e.id)+'">Изм.</button></div>').join('')+'</div>':empty('−','Нет расходов и выдач','Добавьте расход или выдачу партнёру.','new-expense','Добавить расход'))+draftCards('expenses')+'</section>';
+}
+function renderLedger(ledger){
+ return '<section class="card"><div class="card-title">История начислений и списаний</div>'+
+ (ledger.entries.length?ledger.entries.map(e=>{
+   const title=e.type==='profit'?'Заказ '+number({number:e.number})+' · '+e.client:e.type==='withdrawal'?'Личная выдача · '+e.partner:e.category+' · '+e.name;
+   const details='Виктор '+(e.vik>0?'+':'')+fmt(e.vik)+' · Тимур '+(e.tim>0?'+':'')+fmt(e.tim);
+   return '<div class="ledger-row"><div class="grow"><b>'+h(title)+'</b><p class="muted small">'+dateLabel(e.date)+(e.estimated?' · расчётная дата':'')+'</p><p class="muted small">'+h(details)+'</p></div><button class="btn light smallbtn" data-act="'+(e.type==='profit'?'open-order':'open-expense')+'" data-id="'+h(e.id)+'">'+(e.type==='profit'?'Наряд':'Изм.')+'</button></div>';
+ }).join(''):'<p class="muted">Нет операций за этот период.</p>')+'</section>';
+}
+function renderCashSection(r,all,ledger){
+ return '<section class="card"><div class="card-title">Касса цеха · учтённые деньги</div><div class="total-box"><span>Учтённый остаток сейчас</span><strong class="money">'+fmt(all.cashNet)+'</strong></div>'+
+ '<div class="divider"></div><div class="vstack finance-rows">'+financeRow('Получено от клиентов',r.receipts)+financeRow('Оплачено за запчасти',-r.paidPurchases)+financeRow('Прямые расходы заказов',-r.orderCosts)+financeRow('Общие расходы',-r.overhead)+financeRow('Личные выдачи партнёрам',-r.withdrawals)+'</div><div class="total-box"><span>Денежный результат за период</span><strong class="money">'+fmt(r.cashNet)+'</strong></div>'+
+ (all.purchasesWithoutDate||all.unknownPurchaseAll?banner('Касса неполная: '+all.purchasesWithoutDate+' поз. без даты оплаты поставщику и '+all.unknownPurchaseAll+' поз. без закупочной цены. Такие закупки не отражены как фактически оплаченные; в начислениях по заказам известная себестоимость учтена.',''):'')+
+ '<div class="divider"></div>'+financeRow('Долги клиентов (все даты)',r.receivables)+'<p class="muted small finance-note">Касса показывает отражённое движение денег по датам. Остатки партнёров — накопленные доли по закрытым и оплаченным заказам, а не наличность в кассе.</p></section>'+
+ partnerPeriod(ledger)+renderExpenseHistory(ledger)+renderLedger(ledger);
+}
 function renderFinance(){
- const header=heading('Финансы','Анализ работ, запчастей и прибыли','<button class="btn primary" data-act="new-expense">＋ Расход</button>')+periodFilter();
- let r;try{r=C.financialAnalysis(state.data.orders,state.data.expenses,state.reportFrom,state.reportTo,state.reportBasis);}catch(e){return header+banner(e.message,'bad');}
- const isActual=state.reportBasis==='completed';
- const share=r.partnerShare===null?'—':fmt(r.partnerShare);
- const scopedExpenses=state.data.expenses.filter(e=>C.inPeriod(e.date,state.reportFrom,state.reportTo)).slice().sort((a,b)=>b.date.localeCompare(a.date));
- const incomplete=r.missingPurchase||r.unknownLines;
- return header+cloudNotice()+
+ const header=heading('Финансы','Счета партнёров и учёт цеха','<button class="btn primary" data-act="new-expense">＋ Расход</button>')+
+ '<div class="finance-tabs"><button class="chip '+(state.financeView==='analysis'?'active':'')+'" data-act="finance-view" data-view="analysis">Финансы</button><button class="chip '+(state.financeView==='cash'?'active':'')+'" data-act="finance-view" data-view="cash">Касса</button></div>';
+ let r,all,ledger;try{r=C.financialAnalysis(state.data.orders,state.data.expenses,state.reportFrom,state.reportTo,state.reportBasis);all=C.financialAnalysis(state.data.orders,state.data.expenses,'',C.localDay(),'completed');ledger=C.partnerLedger(state.data.orders,state.data.expenses,state.reportFrom,state.reportTo);}catch(e){return header+periodFilter()+banner(e.message,'bad');}
+ const top=header+cloudNotice()+partnerAccountCards(ledger)+periodFilter();
+ if(state.financeView==='cash')return top+'<div class="vstack">'+renderCashSection(r,all,ledger)+'</div>';
+ const isActual=state.reportBasis==='completed',incomplete=r.missingPurchase||r.unknownLines;
+ return top+
  '<div class="metrics">'+metric(r.orders,'Принято за период')+metric(fmt(r.invoiced),'Сумма принятых заказов')+metric(fmt(r.receipts),'Получено денег')+'</div>'+
- '<div class="vstack"><section class="card"><div class="card-title">'+(isActual?'Прибыль по выполненным заказам':'Расчёт по принятым заказам')+'</div><div class="period-chips"><button class="chip '+(isActual?'active':'')+'" data-act="report-basis" data-basis="completed">Выполненные</button><button class="chip '+(!isActual?'active':'')+'" data-act="report-basis" data-basis="accepted">Принятые</button></div><p class="muted small finance-note">'+(isActual?'По дате выполнения (статус «Готов» или «Выдан»).':'По дате приёмки, включая незавершённые. Это прогноз, не заработанная прибыль.')+'</p>'+
- '<div class="vstack finance-rows">'+'<div class="sumrow"><span>Заказов в расчёте</span><b>'+h(r.picked.length)+'</b></div>'+financeRow('Выручка за работы',r.works)+financeRow('Продажа запчастей',r.parts)+(r.unknownLines?financeRow('Не распределено по типам',r.unknownRevenue):'')+financeRow(r.missingPurchase?'Известная себестоимость запчастей':'Себестоимость запчастей',-r.partCost)+financeRow('Маржа на запчастях',r.partMargin)+
+ '<div class="vstack">'+partnerPeriod(ledger)+
+ '<section class="card"><div class="card-title">'+(isActual?'Анализ выполненных заказов':'Расчёт по принятым заказам')+'</div><div class="period-chips"><button class="chip '+(isActual?'active':'')+'" data-act="report-basis" data-basis="completed">Выполненные</button><button class="chip '+(!isActual?'active':'')+'" data-act="report-basis" data-basis="accepted">Принятые</button></div><p class="muted small finance-note">'+(isActual?'По дате выполнения (статус «Готов» или «Выдан»), включая задолженность. Это анализ, а не начисление на счета.':'По дате приёмки, включая незавершённые. Это прогноз, не заработанная прибыль.')+'</p>'+
+ '<div class="vstack finance-rows"><div class="sumrow"><span>Заказов в расчёте</span><b>'+h(r.picked.length)+'</b></div>'+financeRow('Выручка за работы',r.works)+financeRow('Продажа запчастей',r.parts)+(r.unknownLines?financeRow('Не распределено по типам',r.unknownRevenue):'')+financeRow(r.missingPurchase?'Известная себестоимость запчастей':'Себестоимость запчастей',-r.partCost)+financeRow('Маржа на запчастях',r.partMargin)+
  '<div class="divider"></div>'+financeRow('Прочие прямые расходы этих заказов',-r.otherCosts)+financeRow('Общие расходы за период',-r.overhead)+'</div>'+
  (incomplete?banner('Расчёт прибыли не завершён: '+(r.missingPurchase?r.missingPurchase+' поз. без закупочной цены. ':'')+(r.unknownLines?r.unknownLines+' поз. без типа работы / запчасти. ':'')+'Уточните данные в заказах.','bad'):'')+
- (isActual&&r.undatedCompleted?banner('Завершённых заказов без даты выполнения: '+r.undatedCompleted+' (все даты). Доли ниже рассчитаны только по заказам с датой выполнения; уточните старые записи.',''):'')+
- '<div class="total-box"><span>'+(isActual?'Прибыль к распределению':'Расчётный результат (прогноз)')+'</span><strong class="money">'+(r.profit===null?'—':fmt(r.profit))+'</strong></div>'+
- '<div class="partner-split"><div><span>Виктор · 50%</span><b>'+h(share)+'</b></div><div><span>Тимур · 50%</span><b>'+h(share)+'</b></div></div>'+
- (r.profit!==null&&r.profit<0?banner('За период получен убыток. Доля прибыли — 0 ₽; порядок покрытия убытка не задан.',''):'')+'<p class="muted small finance-note">Доли расчётные, а не фактические выплаты: выручка минус закупка запчастей, прочие расходы по выбранным заказам и общие расходы за период. Без налогов и неучтённых затрат.</p></section>'+
- '<section class="card"><div class="card-title">Фактическое движение денег</div><div class="vstack finance-rows">'+financeRow('Получено от клиентов',r.receipts)+financeRow('Оплачено за запчасти',-r.paidPurchases)+financeRow('Прочие расходы заказов',-r.orderCosts)+financeRow('Оплаченные общие расходы',-r.overhead)+'</div><div class="total-box"><span>Денежный результат по записям</span><strong class="money">'+fmt(r.cashNet)+'</strong></div>'+
- (r.purchasesWithoutDate||r.unknownPurchaseAll?'<p class="muted small finance-note">По всем заказам: '+h(String(r.purchasesWithoutDate))+' поз. без даты оплаты поставщику и '+h(String(r.unknownPurchaseAll))+' поз. без закупочной цены. Они не включены в оплаченные закупки.</p>':'')+
- '<div class="divider"></div>'+financeRow('Долги клиентов (все даты)',r.receivables)+'<p class="muted small finance-note">Поступления и оплаты учитываются по своим датам, включая деньги по отменённым заказам. Это не прибыль и не сумма к распределению.</p></section>'+
+ (isActual&&r.undatedCompleted?banner('Завершённых заказов без даты выполнения: '+r.undatedCompleted+' (все даты). Уточните старые записи.',''):'')+
+ '<div class="total-box"><span>'+(isActual?'Расчётный результат после общих расходов':'Расчётный результат (прогноз)')+'</span><strong class="money">'+(r.profit===null?'—':fmt(r.profit))+'</strong></div>'+
+ '<p class="muted small finance-note">Личные выдачи не являются расходами цеха. На накопительные счета начисляются только полностью оплаченные и выданные заказы; общие расходы списываются отдельно один раз.</p></section>'+
  '<section><h2 class="finance-section-title">Заказы в расчёте</h2>'+(r.picked.length?r.picked.slice().sort((a,b)=>String((isActual?b.completedDate:b.acceptedDate)||'').localeCompare(String((isActual?a.completedDate:a.acceptedDate)||''))).map(o=>{const a=C.orderMoney(o);return '<button class="order-card" data-act="open-order" data-id="'+h(o.id)+'"><div class="status-line"><span class="muted">'+h(number(o))+' · '+dateLabel(isActual?o.completedDate:o.acceptedDate)+'</span>'+statusPill(o.status)+'</div><div class="order-title">'+h(o.client)+' · '+h(o.car||o.detail)+'</div><div class="statline"><span class="muted">Результат до общих расходов</span><b class="money">'+(a.profit===null?'—':fmt(a.profit))+'</b></div></button>';}).join(''):empty('₽','Нет заказов за период','Выберите другой период или тип расчёта.'))+'</section>'+
- '<section><h2 class="finance-section-title">Общие расходы за период</h2>'+
- (scopedExpenses.length?'<div class="card flush">'+scopedExpenses.map(e=>'<div class="price-row"><div class="grow"><b>'+h(e.name)+'</b><span class="muted">'+dateLabel(e.date)+(e.active===false?' · отменён':'')+'</span></div><b class="money">'+fmt(e.amount)+'</b><button class="btn secondary smallbtn" data-act="open-expense" data-id="'+h(e.id)+'">Изм.</button></div>').join('')+'</div>':empty('−','Общих расходов за период нет','Добавляйте выколотки, газ, расходники и другие расходы цеха.','new-expense','Добавить расход'))+draftCards('expenses')+'</section></div>';
+ renderExpenseHistory(ledger)+'</div>';
 }
 
-function openExpense(id,draft=null){
+function openExpense(id,draft=null,kind='shared',partner='Виктор'){
  const p=id?getItem('expenses',id):null;if(id&&!p&&!draft)return;
- state.editor={collection:'expenses',value:draft?clone(draft.value):p?clone(p):{...C.fresh(),name:'',date:C.localDay(),amount:0,active:true},base:p?clone(p):null,changed:!!draft,draft,conflict:!!draft&&!!p&&(draft.value.revision!==p.revision+1||draft.status==='conflict')};
+ const v=draft?clone(draft.value):p?clone(p):{...C.fresh(),kind:kind==='withdrawal'?'withdrawal':'shared',category:'Прочее',partner:kind==='withdrawal'&&C.PARTNERS.includes(partner)?partner:null,name:'',date:C.localDay(),amount:'',active:true};
+ v.kind=C.expenseKind(v);if(v.kind==='shared')v.category=C.expenseCategory(v.category);
+ state.editor={collection:'expenses',value:v,base:p?clone(p):null,changed:!!draft,draft,conflict:!!draft&&!!p&&(draft.value.revision!==p.revision+1||draft.status==='conflict')};
  state.page='expenseEdit';render();window.scrollTo(0,0);
 }
-function renderExpenseEditor(){const ed=state.editor,e=ed.value;return '<button class="nav-back" data-act="nav" data-page="finance">Финансы</button>'+heading(ed.base?'Изменить расход':'Общий расход','Не относите один расход и в заказ, и в общие расходы')+(ed.conflict?banner('Запись уже изменена с другого устройства.','bad')+'<div class="toolbar" style="margin-bottom:13px"><button class="btn secondary" data-act="reload-current">Облачная версия</button><button class="btn danger" data-act="rebase">Использовать черновик</button></div>':'')+'<div class="card"><div class="formgrid" id="expense-form">'+field('name','Назначение *',e.name,{full:true})+field('date','Дата',e.date,{type:'date'})+field('amount','Сумма, ₽',e.amount,{type:'number',extra:'min="0" step="1" inputmode="numeric"'})+'<label class="checkline field full" style="flex-direction:row"><input name="active" type="checkbox"'+(e.active?' checked':'')+'> Учитывать в финансах</label></div><div class="divider"></div><button class="btn primary block" data-act="save-expense"'+(ed.conflict?' disabled':'')+'>Сохранить расход</button></div>';}
+function renderExpenseEditor(){
+ const ed=state.editor,e=ed.value,personal=C.expenseKind(e)==='withdrawal';
+ return '<button class="nav-back" data-act="nav" data-page="finance">Финансы / касса</button>'+heading(ed.base?(personal?'Изменить выдачу':'Изменить расход'):(personal?'Выдача партнёру':'Общий расход'),personal?'Списывается только со счёта получателя':'Списывается с обоих по 50%')+
+ (ed.conflict?banner('Запись уже изменена с другого устройства.','bad')+'<div class="toolbar" style="margin-bottom:13px"><button class="btn secondary" data-act="reload-current">Облачная версия</button><button class="btn danger" data-act="rebase">Использовать черновик</button></div>':'')+
+ '<div class="card"><div class="formgrid" id="expense-form">'+(personal?field('partner','Получатель',e.partner||'Виктор',{type:'select',options:C.PARTNERS,full:true}):field('category','Статья расхода',C.expenseCategory(e.category),{type:'select',options:C.EXPENSE_CATEGORIES,full:true}))+
+ field('name','Комментарий (необязательно)',e.name,{full:true})+field('date','Дата',e.date,{type:'date',extra:'max="'+C.localDay()+'" '})+field('amount','Сумма, ₽',e.amount,{type:'number',extra:'min="0" step="1" inputmode="numeric"'})+
+ '<label class="checkline field full" style="flex-direction:row"><input name="active" type="checkbox"'+(e.active!==false?' checked':'')+'> Учитывать в финансах</label></div><div class="divider"></div><button class="btn primary block" data-act="save-expense"'+(ed.conflict?' disabled':'')+'>'+(personal?'Сохранить выдачу':'Сохранить расход')+'</button><p class="muted small finance-note">'+(personal?'Не относится к себестоимости или прибыли заказа.':'Не дублируйте расход, уже внесённый в заказ-наряд.')+'</p></div>';
+}
 function collectExpense(){if(state.page!=='expenseEdit')return;$$('#expense-form [name]').forEach(x=>state.editor.value[x.name]=x.type==='checkbox'?x.checked:x.value);}
 function renderSettings(){
  const s=syncLabel();
  return heading('Настройки','Аккаунт, база и резервное копирование')+cloudNotice()+
  '<div class="vstack"><div class="card"><div class="card-title">Аккаунт и синхронизация</div><div class="sumrow"><span>Режим</span><b>'+h(state.mode==='local'?'Локальная проверка':s[0])+'</b></div>'+(state.account?'<div class="divider"></div><p><b>'+h(state.account.name||'Аккаунт Google')+'</b></p><p class="muted">'+h(state.account.email||'')+'</p><button class="btn secondary block" style="margin-top:12px" data-act="logout">Выйти</button>':'<p class="muted" style="margin-top:10px">Google Firebase подключается в Android-сборке после настройки проекта. Эта проверочная версия не синхронизирует данные.</p>')+'</div>'+
  '<div class="card"><div class="card-title">Резервная копия</div><p class="muted">Выгрузите сохранённые заказы, предварительные заказ-наряды, клиентов, прайс, расходы и локальные черновики в JSON. Храните файл в защищённом месте; в нём могут быть персональные данные.</p><button class="btn secondary block" data-act="backup" style="margin-top:13px">Сохранить резервную копию</button>'+(state.mode==='local'?'<button class="btn secondary block" data-act="restore-backup">Восстановить из JSON</button>':'')+'</div>'+
- '<div class="card"><div class="card-title">О приложении <span class="pill">v1.10 α</span></div><p>ГБЦ ЦЕХ · Симферополь</p><p class="muted" style="margin-top:6px">Схема базы v1. Данные заказов независимы от версий приложения.</p><p class="muted" style="margin-top:8px">Восстановление из JSON доступно для локальной версии.</p></div></div>';
+ '<div class="card"><div class="card-title">О приложении <span class="pill">v1.11 α</span></div><p>ГБЦ ЦЕХ · Симферополь</p><p class="muted" style="margin-top:6px">Схема базы v1. Данные заказов независимы от версий приложения.</p><p class="muted" style="margin-top:8px">Восстановление из JSON доступно для локальной версии.</p></div></div>';
 }
 function renderPrint(){
  const o=getItem('orders',state.printId);if(!o)return empty('!','Заказ не найден','Вернитесь в список заказов.');
@@ -752,7 +796,7 @@ function saveEditor(col,stay=false,issued=false){
   else if(col==='estimates'){collectEstimate();v=C.validateEstimate(clone(ed.value));}
   else if(col==='priceItems'){collectPrice();C.title(ed.value.category,'Категория услуги');v=C.validatePrice(clone(ed.value));}
   else if(col==='clients'){collectClient();v=C.validateClient(clone(ed.value));}
-  else {collectExpense();v=clone(ed.value);v.name=C.title(v.name,'Назначение');v.amount=C.integer(v.amount);if(!/^\d{4}-\d{2}-\d{2}$/.test(v.date))throw Error('Укажите дату');}
+  else {collectExpense();v=C.validateExpense(clone(ed.value));if(v.date>C.localDay())throw Error('Укажите дату не позже сегодня');}
   const actual=getItem(col,v.id);
   if(col==='estimates'&&actual?.convertedOrderId)throw Error('Смета уже преобразована. Откройте рабочий заказ.');
   if(ed.base&&actual&&actual.revision!==ed.base.revision){
@@ -831,7 +875,7 @@ function restoreLocalBackup(raw){
          if(col==='orders')C.validateOrder(r);else C.validateEstimate({...r,convertedOrderId:null});
        }else if(col==='clients')C.validateClient(r);
        else if(col==='priceItems')C.validatePrice(r);
-       else{C.title(r.name);C.integer(r.amount);if(!C.inPeriod(r.date))throw Error('Неверная дата расхода');}
+       else C.validateExpense(r);
      }
      next[col]=rows;
    }
@@ -931,8 +975,9 @@ document.addEventListener('click',e=>{
  case 'classify-line':{collectOrder();const l=state.editor.value.lines[+d.i];if(l&&C.lineKind(l)==='unknown'){l.kind=d.kind==='part'?'part':'work';if(l.kind==='part')l.purchasePrice=null;else l.workDone=false;state.editor.changed=true;render();}break;}
  case 'report-period':{const range=C.periodRange(d.period);state.reportFrom=range.from;state.reportTo=range.to;state.reportPreset=d.period;render();break;}
  case 'report-basis':state.reportBasis=d.basis==='accepted'?'accepted':'completed';render();break;
+ case 'finance-view':state.financeView=d.view==='cash'?'cash':'analysis';render();break;
  case 'remove-line':collectOrder();state.editor.value.lines.splice(+d.i,1);state.editor.changed=true;render();break;
- case 'add-money':collectOrder();state.editor.value[d.kind].push({id:C.uid(),date:C.localDay(),amount:0,note:''});state.editor.changed=true;render();break;
+ case 'add-money':collectOrder();state.editor.value[d.kind].push({id:C.uid(),date:C.localDay(),amount:0,note:'',...(d.kind==='costs'?{category:'Прочее'}:{})});state.editor.changed=true;render();break;
  case 'remove-money':collectOrder();state.editor.value[d.kind].splice(+d.i,1);state.editor.changed=true;render();break;
  case 'save-order':saveEditor('orders');break;
  case 'new-price':openPrice();break;
@@ -940,6 +985,7 @@ document.addEventListener('click',e=>{
  case 'load-defaults':loadDefaults();break;
  case 'save-price':saveEditor('priceItems');break;
  case 'new-expense':openExpense();break;
+ case 'new-withdrawal':openExpense(null,null,'withdrawal',d.partner);break;
  case 'open-expense':openExpense(d.id);break;
  case 'save-expense':saveEditor('expenses');break;
  case 'open-draft':openDraft(d.key);break;
