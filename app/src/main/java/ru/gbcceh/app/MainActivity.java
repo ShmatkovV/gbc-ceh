@@ -374,6 +374,13 @@ public final class MainActivity extends Activity {
 
     private void createEstimatePdf(String payload,String target){createDocumentPdf(payload,target,"");}
     private void createDocumentPdf(String payload,String target,String recipient){
+        createDocumentPdf(payload,target,recipient,false);
+    }
+    private void createFinancialPdf(String payload,String target){
+        if(!"save".equals(target)&&!"share".equals(target))return;
+        createDocumentPdf(payload,target,"",true);
+    }
+    private void createDocumentPdf(String payload,String target,String recipient,boolean financial){
         if(pdfBusy||exportPdfFile!=null){error("Дождитесь завершения сохранения PDF.");return;}
         if(!"save".equals(target)&&!"telegram".equals(target)&&!"max".equals(target)&&!"share".equals(target)&&!"manager".equals(target))return;
         if("manager".equals(target)&&(recipient==null||!recipient.matches("\\+?[0-9]{7,15}"))){error("Укажите телефон менеджера.");return;}
@@ -390,8 +397,8 @@ public final class MainActivity extends Activity {
                 }
                 File dir=new File(root,java.util.UUID.randomUUID().toString());
                 if(!dir.mkdir())throw new IllegalStateException();
-                file=new File(dir,EstimatePdf.filename(o));
-                EstimatePdf.write(this,o,file);
+                file=new File(dir,financial?FinancePdf.filename(o):EstimatePdf.filename(o));
+                if(financial)FinancePdf.write(this,o,file);else EstimatePdf.write(this,o,file);
                 File readyFile=file;
                 runOnUiThread(()->{
                     pdfBusy=false;
@@ -441,7 +448,7 @@ public final class MainActivity extends Activity {
                 if("manager".equals(target)){error("MAX не найден среди приложений для PDF. Сохраните PDF и отправьте менеджеру вручную.");return;}
                 if(matches.isEmpty())Toast.makeText(this,"Мессенджер не найден среди приложений для PDF. Выберите получателя вручную.",Toast.LENGTH_LONG).show();
             }
-            startActivity(Intent.createChooser(send,"Поделиться заказ-нарядом"));
+            startActivity(Intent.createChooser(send,"Поделиться PDF"));
         }catch(Exception e){
             if("manager".equals(target)){error("Не удалось открыть MAX. Сохраните PDF и отправьте менеджеру вручную.");return;}
             // A messenger may be uninstalled or disabled after resolution.
@@ -597,6 +604,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void requestMessengerIcons(){runOnUiThread(()->emitMessengerIcons());}
         @JavascriptInterface public void checkMessenger(String channel,String phone){runOnUiThread(()->MainActivity.this.checkMessenger(channel,phone));}
         @JavascriptInterface public void documentPdf(String payload,String target,String recipient){runOnUiThread(()->createDocumentPdf(payload,target,recipient));}
+        @JavascriptInterface public void financePdf(String payload,String target){runOnUiThread(()->createFinancialPdf(payload,target));}
         @JavascriptInterface public void estimatePdf(String payload,String target){runOnUiThread(()->createEstimatePdf(payload,target));}
         @JavascriptInterface public void convertEstimate(String id,long revision,String payload){runOnUiThread(()->MainActivity.this.convertEstimate(id,revision,payload));}
         @JavascriptInterface public void importBackup(){runOnUiThread(()->MainActivity.this.importBackup());}

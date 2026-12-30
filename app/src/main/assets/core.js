@@ -298,6 +298,52 @@ function partnerLedger(orders,expenses,from='',to='',today=localDay()){
    grossProfit:sums(selected.filter(e=>e.type==='profit'),'amount'),sharedTotal:sums(shared,'amount'),
    withdrawalTotal:sums(selected.filter(e=>e.type==='withdrawal'),'amount'),contributionTotal:sums(selected.filter(e=>e.type==='contribution'),'amount')};
 }
+/** One data snapshot for the on-screen printable report and the native PDF. No client records. */
+function financeReportData(orders,expenses,from='',to='',basis='completed',today=localDay()){
+ if(!validDate(today)||!['completed','accepted'].includes(basis))throw Error('Проверьте параметры отчёта');
+ const r=financialAnalysis(orders,expenses,from,to,basis),all=financialAnalysis(orders,expenses,'',today,'completed'),ledger=partnerLedger(orders,expenses,from,to,today),loans=obligationSummary(expenses,today);
+ const fmtMoney=n=>n===null?'Не рассчитано':new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(n||0)+' ₽';
+ const money=(label,value)=>[label,fmtMoney(value)];
+ const sections=[];
+ const table=(title,columns,rows,note='',widths=null)=>sections.push({title,columns,rows,note,widths});
+ const two=['Показатель','Значение'];
+ const before=from?new Date(Date.parse(from+'T00:00:00Z')-86400000).toISOString().slice(0,10):'';
+ const opening=before?financialAnalysis(orders,expenses,'',before,'completed').cashNet:0;
+ table('Финансовый результат',two,[
+   ['Принято заказов',String(r.orders)],money('Сумма принятых заказов',r.invoiced),
+   ['Заказов в расчёте',String(r.picked.length)],money('Выручка за работы',r.works),money('Продажа запчастей',r.parts),
+   ...(r.unknownLines?[money('Выручка без определённого типа',r.unknownRevenue)]:[]),
+   money('Сумма заказов в расчёте',r.total),money(r.missingPurchase?'Известная себестоимость запчастей':'Себестоимость запчастей',-r.partCost),money('Маржа на запчастях',r.partMargin),
+   money('Прочие прямые расходы',-r.otherCosts),money('Общие расходы за период',-r.overhead),money(basis==='accepted'?'Расчётный результат (прогноз)':'Расчётный результат после расходов',r.profit)
+ ],basis==='accepted'?'По дате приёмки, включая незавершённые заказы: это прогноз, не начисленная прибыль.':'По дате выполнения, включая готовые и выданные заказы с задолженностью. Это расчёт, а не начисления партнёрам.');
+ table('Движение кассы',two,[
+   money('Учтённый остаток на начало',opening),money('Получено от клиентов',r.receipts),money('Внесено партнёрами',r.contributions),
+   money('Оплачено за запчасти',-r.paidPurchases),money('Прямые расходы заказов',-r.orderCosts),money('Общие расходы',-r.overhead),
+   money('Погашение кредитов',-r.loanPrincipal),money('Личные выдачи партнёрам',-r.withdrawals),money('Движение за период',r.cashNet),
+   money('Учтённый остаток на конец периода',opening+r.cashNet),money('Учтённый остаток на дату отчёта',all.cashNet),money('Долги клиентов (все даты)',all.receivables)
+ ],'Касса отражает зарегистрированные оплаты. Возврат кредита и взносы не относятся к прибыли цеха.');
+ const accounts=ledger.accounts;
+ table('Накопительные счета партнёров',['Показатель',...accounts.map(a=>a.name)],[
+   ['Остаток на начало',...accounts.map(a=>fmtMoney(a.opening))],['Начислено по оплаченным и выданным заказам',...accounts.map(a=>fmtMoney(a.credits))],
+   ['Личные взносы',...accounts.map(a=>fmtMoney(a.contributed))],['Общие списания (вкл. кредиты)',...accounts.map(a=>fmtMoney(-a.shared))],
+   ['Личные выдачи',...accounts.map(a=>fmtMoney(-a.withdrawn))],['Остаток на конец периода',...accounts.map(a=>fmtMoney(a.closing))],['Текущий остаток на дату отчёта',...accounts.map(a=>fmtMoney(a.current))]
+ ],'Общие расходы и платежи по кредитам разделены 50/50. Личные взносы и выдачи изменяют только счёт соответствующего партнёра.',[0.52,0.24,0.24]);
+ table('Общие списания по статьям',two,[
+   ...(ledger.categories.length?ledger.categories.map(e=>money(e.category,e.amount)):[['Нет списаний за период','0 ₽']]),money('Общие списания всего',ledger.sharedTotal),money('Списано с каждого партнёра',ledger.sharedTotal/2)
+ ],'Включены полные платежи по кредитам; они отдельно исключены из расходов при расчёте прибыли.');
+ const loanRows=loans.obligations.map(o=>[o.name,fmtMoney(o.amount),fmtMoney(o.paid),fmtMoney(o.remaining),fmtMoney(o.payments.filter(p=>inPeriod(p.date,from,to)).reduce((sum,p)=>sum+integer(p.amount),0))]);
+ table('Общие обязательства цеха',['Кредит / заём','Сумма','Погашено','Остаток','Платежи за период'],[
+   ...loanRows,['ИТОГО',fmtMoney(loans.total),fmtMoney(loans.paid),fmtMoney(loans.remaining),fmtMoney(r.loanPrincipal)]
+ ],'Сумма, погашено и остаток — на дату отчёта; платежи — за выбранный период. Кредиты беспроцентные.',[0.32,0.17,0.17,0.17,0.17]);
+ const notes=[];
+ if(r.missingPurchase||r.unknownLines)notes.push('Прибыль не рассчитана полностью: '+r.missingPurchase+' поз. без закупочной цены; '+r.unknownLines+' поз. без определённого типа.');
+ if(r.undatedCompleted&&basis==='completed')notes.push('В базе '+r.undatedCompleted+' выполненных заказов без даты выполнения.');
+ if(all.purchasesWithoutDate||all.unknownPurchaseAll)notes.push('Касса неполная: '+all.purchasesWithoutDate+' поз. без даты оплаты поставщику и '+all.unknownPurchaseAll+' поз. без закупочной цены (вся база). Известная себестоимость учтена в расчёте прибыли.');
+ if(ledger.pending.unpaid||ledger.pending.unpriced||ledger.pending.undated)notes.push('Не начислено партнёрам (вся база): '+ledger.pending.unpaid+' выданных заказов с долгом; '+ledger.pending.unpriced+' без полной себестоимости; '+ledger.pending.undated+' без достоверной даты или данных.');
+ if(ledger.pending.legacy)notes.push('У '+ledger.pending.legacy+' старых выданных заказов дата начисления расчётная.');
+ if(loans.obligations.some(o=>o.remaining<0))notes.push('Есть кредит с переплатой: проверьте историю платежей.');
+ return {documentType:'finance',generatedDate:today,from,to,basis,sections,notes};
+}
 const normalizeName=s=>String(s||'').trim().toLocaleLowerCase('ru-RU').replace(/\s+/g,' ');
 function phoneKey(s){
  let digits=String(s||'').replace(/\D/g,'');
@@ -434,5 +480,5 @@ function knownMessengers(phone,clientId,clients){
  return contacts.length===1?allowedMessengers(contacts[0].messengers||[],[phone]):[];
 }
 
-return {SCHEMA,STATUSES,ESTIMATE_STATUSES,CATALOG,PARTNERS,EXPENSE_CATEGORIES,LEGACY_EXPENSE_CATEGORIES,LOAN_CATEGORY,DIRECT_COST_CATEGORIES,expenseKind,expenseCategory,isLoanPayment,validateExpense,validateExpenseRelations,obligationSummary,fullPaymentDate,partnerLedger,timestamp,localDay,uid,integer,title,fresh,evolve,defaultPrices,snapshotLine,totalLines,payments,directCosts,orderTotal,balance,blankOrder,validateOrder,issueOrder,blankEstimate,validateEstimate,estimateTotals,orderFromEstimate,validatePrice,report,lineKind,hasPurchase,isDone,inPeriod,orderMoney,periodRange,financialAnalysis,normalizeName,phoneKey,dialNumber,phoneList,blankClient,validateClient,clientFromRecord,clientProjection,phoneCandidates,matchClient,clientMatches,clientHistory,vinKey,validVin,lookupVin,MESSENGER_CHANNELS,MESSENGER_STATES,mergeMessengers,messengerForPhone,setMessenger,allowedMessengers,knownMessengers,workIsDone,materializeChecklist,workProgress,reconcileWorkStatus,toggleWork};
+return {SCHEMA,STATUSES,ESTIMATE_STATUSES,CATALOG,PARTNERS,EXPENSE_CATEGORIES,LEGACY_EXPENSE_CATEGORIES,LOAN_CATEGORY,DIRECT_COST_CATEGORIES,expenseKind,expenseCategory,isLoanPayment,validateExpense,validateExpenseRelations,obligationSummary,fullPaymentDate,partnerLedger,financeReportData,timestamp,localDay,uid,integer,title,fresh,evolve,defaultPrices,snapshotLine,totalLines,payments,directCosts,orderTotal,balance,blankOrder,validateOrder,issueOrder,blankEstimate,validateEstimate,estimateTotals,orderFromEstimate,validatePrice,report,lineKind,hasPurchase,isDone,inPeriod,orderMoney,periodRange,financialAnalysis,normalizeName,phoneKey,dialNumber,phoneList,blankClient,validateClient,clientFromRecord,clientProjection,phoneCandidates,matchClient,clientMatches,clientHistory,vinKey,validVin,lookupVin,MESSENGER_CHANNELS,MESSENGER_STATES,mergeMessengers,messengerForPhone,setMessenger,allowedMessengers,knownMessengers,workIsDone,materializeChecklist,workProgress,reconcileWorkStatus,toggleWork};
 });

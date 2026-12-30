@@ -41,7 +41,7 @@ function renderHeader(){const [label,kind]=syncLabel();$('#header').innerHTML='<
 function renderNav(){
  if(state.mode==='loading'||(state.mode==='cloud'&&!state.account)){$('#nav').innerHTML='';return;}
  const nav=[['orders','Заказы'],['price','Прайс'],['finance','Финансы'],['settings','Настройки']];
- const active=['orderView','orderEdit','print','estimates','estimateEdit','estimatePrint','clients','clientView','clientEdit'].includes(state.page)?'orders':state.page==='priceEdit'?'price':state.page==='expenseEdit'?'finance':state.page;
+ const active=['orderView','orderEdit','print','estimates','estimateEdit','estimatePrint','clients','clientView','clientEdit'].includes(state.page)?'orders':state.page==='priceEdit'?'price':['expenseEdit','financeReport'].includes(state.page)?'finance':state.page;
  $('#nav').innerHTML='<div class="nav-inner">'+nav.map(([key,label])=>'<button data-act="nav" data-page="'+key+'" class="'+(active===key?'active':'')+'"'+(active===key?' aria-current="page"':'')+'><svg class="navico" viewBox="0 0 24 24" aria-hidden="true">'+ico[key]+'</svg>'+label+'</button>').join('')+'</div>';
 }
 function render(){
@@ -49,11 +49,11 @@ function render(){
  if(state.mode==='loading'){ $('#main').innerHTML='<div class="login"><div class="brand-symbol">ГБЦ</div><h2>Загрузка приложения…</h2></div>';return; }
  if(state.mode==='cloud'&&!state.account){$('#main').innerHTML='<div class="login"><div class="brand-symbol">ГБЦ</div><h1>Вход в ГБЦ ЦЕХ</h1><p>Один аккаунт Google — единая база заказов на двух телефонах.</p><button class="btn primary" data-act="login">Войти через Google</button><p class="small">Без передачи пароля приложению.</p></div>';return;}
  if(state.page==='orderEdit'&&state.editor&&!state.editor.quickPending)applyWorkStatus(state.editor.value);
- const pages={orders:renderOrders,price:renderPrices,finance:renderFinance,settings:renderSettings,orderView:renderOrderView,orderEdit:renderOrderEditor,priceEdit:renderPriceEditor,expenseEdit:renderExpenseEditor,print:renderPrint,estimates:renderEstimates,estimateEdit:renderEstimateEditor,estimatePrint:renderEstimatePrint,clients:renderClients,clientView:renderClientView,clientEdit:renderClientEditor};
+ const pages={orders:renderOrders,price:renderPrices,finance:renderFinance,financeReport:renderFinanceReport,settings:renderSettings,orderView:renderOrderView,orderEdit:renderOrderEditor,priceEdit:renderPriceEditor,expenseEdit:renderExpenseEditor,print:renderPrint,estimates:renderEstimates,estimateEdit:renderEstimateEditor,estimatePrint:renderEstimatePrint,clients:renderClients,clientView:renderClientView,clientEdit:renderClientEditor};
  $('#main').innerHTML=(pages[state.page]||renderOrders)();
  if(state.page==='orderEdit')refreshTotals();else if(state.page==='estimateEdit')refreshEstimateTotals();
 }
-function go(p){if(state.editor&&state.editor.changed&&!confirm('Покинуть форму без сохранения изменений?'))return;state.page=p;state.editor=null;state.shareChoice=null;state.issuePayment=null;render();window.scrollTo(0,0);}
+function go(p){if(state.editor&&state.editor.changed&&!confirm('Покинуть форму без сохранения изменений?'))return;state.page=p;state.editor=null;state.shareChoice=null;state.issuePayment=null;state.financeReport=null;render();window.scrollTo(0,0);}
 function statusPill(s){const k=s==='Готов'||s==='Выдан'?'good':s==='В работе'||s==='Дефектовка'?'work':s==='Отменён'?'cancel':s.startsWith('Ожидает')?'warn':'';return '<span class="pill '+k+'">'+h(s)+'</span>';}
 function empty(icon,title,desc,action='',label=''){return '<div class="empty"><span class="empty-icon" aria-hidden="true">'+icon+'</span><h2>'+h(title)+'</h2><p>'+h(desc)+'</p>'+(action?'<button class="btn primary" data-act="'+action+'">'+h(label)+'</button>':'')+'</div>'}
 function field(name,label,value,opt={}){const type=opt.type||'text',full=opt.full?' full':'',placeholder=opt.placeholder?' placeholder="'+h(opt.placeholder)+'"':'',extra=opt.extra||'';
@@ -407,7 +407,7 @@ function renderFinance(){
  const header=heading('Финансы','Счета партнёров и учёт цеха','<button class="btn primary" data-act="new-expense">＋ Расход</button>')+
  '<div class="finance-tabs"><button class="chip '+(state.financeView==='analysis'?'active':'')+'" data-act="finance-view" data-view="analysis">Финансы</button><button class="chip '+(state.financeView==='cash'?'active':'')+'" data-act="finance-view" data-view="cash">Касса</button></div>';
  let r,all,ledger;try{r=C.financialAnalysis(state.data.orders,state.data.expenses,state.reportFrom,state.reportTo,state.reportBasis);all=C.financialAnalysis(state.data.orders,state.data.expenses,'',C.localDay(),'completed');ledger=C.partnerLedger(state.data.orders,state.data.expenses,state.reportFrom,state.reportTo);}catch(e){return header+periodFilter()+banner(e.message,'bad');}
- const top=header+cloudNotice()+partnerAccountCards(ledger)+periodFilter();
+ const top=header+cloudNotice()+partnerAccountCards(ledger)+periodFilter()+'<button class="btn secondary block finance-pdf-action" data-act="finance-report">PDF-отчёт за период</button>';
  if(state.financeView==='cash')return top+'<div class="vstack">'+renderCashSection(r,all,ledger)+'</div>';
  const isActual=state.reportBasis==='completed',incomplete=r.missingPurchase||r.unknownLines;
  return top+
@@ -424,6 +424,30 @@ function renderFinance(){
  renderExpenseHistory(ledger)+'</div>';
 }
 
+function openFinanceReport(){
+ try{
+   const report=C.financeReportData(state.data.orders,state.data.expenses,state.reportFrom,state.reportTo,state.reportBasis);
+   if(state.mode==='cloud'&&(['orders','expenses'].some(col=>!state.meta[col]||state.meta[col].fromCache||state.meta[col].pending||state.errors[col])||Object.values(state.drafts).some(d=>['orders','expenses'].includes(d.collection))))report.notes.push('Есть неподтверждённые или не полностью синхронизированные данные. Сверьте отчёт после синхронизации.');
+   state.financeReport=report;state.editor=null;state.page='financeReport';render();window.scrollTo(0,0);
+ }catch(e){notify(e.message||'Не удалось сформировать отчёт.');}
+}
+function reportPeriodLabel(report){
+ return report.from&&report.to?dateLabel(report.from)+' — '+dateLabel(report.to):report.from?'С '+dateLabel(report.from):report.to?'По '+dateLabel(report.to):'Всё время';
+}
+function renderFinanceReport(){
+ const r=state.financeReport;if(!r)return '<button class="nav-back" data-act="nav" data-page="finance">Финансы / касса</button>'+empty('!','Отчёт не сформирован','Выберите период в разделе финансов.');
+ return '<div class="no-print"><button class="nav-back" data-act="nav" data-page="finance">Финансы / касса</button>'+heading('Финансовый отчёт','Внутренний документ для партнёров')+
+ '<div class="compact-actions"><button class="btn primary" data-act="finance-pdf" data-target="save">Сохранить PDF</button><button class="btn secondary" data-act="finance-pdf" data-target="share">Поделиться</button></div><p class="muted small finance-note">Перед отправкой проверьте получателя: отчёт содержит внутренние финансовые данные.</p></div>'+
+ '<article class="finance-report-paper"><div class="report-brand">ГБЦ ЦЕХ</div><h2>ФИНАНСОВЫЙ ОТЧЁТ</h2><p class="report-sub">Период: '+h(reportPeriodLabel(r))+'</p><p class="report-sub">Сформирован: '+h(dateLabel(r.generatedDate))+' · '+(r.basis==='accepted'?'По принятым заказам (прогноз)':'По выполненным заказам')+'</p>'+
+ r.sections.map(section=>'<section class="report-section"><h3>'+h(section.title)+'</h3><div class="report-table-scroll"><table><thead><tr>'+section.columns.map(c=>'<th scope="col">'+h(c)+'</th>').join('')+'</tr></thead><tbody>'+section.rows.map(row=>'<tr>'+row.map((v,i)=>'<'+(i===0?'th scope="row"':'td')+'>'+h(v)+'</'+(i===0?'th':'td')+'>').join('')+'</tr>').join('')+'</tbody></table></div>'+(section.note?'<p class="report-note">'+h(section.note)+'</p>':'')+'</section>').join('')+
+ (r.notes.length?'<section class="report-section"><h3>Примечания к данным</h3>'+r.notes.map(n=>'<p class="report-note">'+h(n)+'</p>').join('')+'</section>':'')+'</article>';
+}
+function outputFinanceReport(target){
+ if(state.page!=='financeReport'||!state.financeReport||!['save','share'].includes(target))return;
+ if(typeof bridge?.financePdf==='function'){bridge.financePdf(JSON.stringify(state.financeReport),target);return;}
+ if(target==='share'){notify('В браузере сначала сохраните PDF через печать.');return;}
+ if(previewBridge?.printOrder)previewBridge.printOrder('ГБЦ ЦЕХ — финансовый отчёт');else window.print();
+}
 function openExpense(id,draft=null,kind='shared',partner='Виктор',category='Прочее',loanId=''){
  const p=id?getItem('expenses',id):null;if(id&&!p&&!draft)return;
  const v=draft?clone(draft.value):p?clone(p):{...C.fresh(),kind,category,loanId,partner:C.PARTNERS.includes(partner)?partner:'Виктор',name:'',date:C.localDay(),amount:'',priorPaid:0,active:true};
@@ -459,7 +483,7 @@ function renderSettings(){
  return heading('Настройки','Аккаунт, база и резервное копирование')+cloudNotice()+
  '<div class="vstack"><div class="card"><div class="card-title">Аккаунт и синхронизация</div><div class="sumrow"><span>Режим</span><b>'+h(state.mode==='local'?'Локальная проверка':s[0])+'</b></div>'+(state.account?'<div class="divider"></div><p><b>'+h(state.account.name||'Аккаунт Google')+'</b></p><p class="muted">'+h(state.account.email||'')+'</p><button class="btn secondary block" style="margin-top:12px" data-act="logout">Выйти</button>':'<p class="muted" style="margin-top:10px">Google Firebase подключается в Android-сборке после настройки проекта. Эта проверочная версия не синхронизирует данные.</p>')+'</div>'+
  '<div class="card"><div class="card-title">Резервная копия</div><p class="muted">Выгрузите сохранённые заказы, предварительные заказ-наряды, клиентов, прайс, расходы и локальные черновики в JSON. Храните файл в защищённом месте; в нём могут быть персональные данные.</p><button class="btn secondary block" data-act="backup" style="margin-top:13px">Сохранить резервную копию</button>'+(state.mode==='local'?'<button class="btn secondary block" data-act="restore-backup">Восстановить из JSON</button>':'')+'</div>'+
- '<div class="card"><div class="card-title">О приложении <span class="pill">v1.13 α</span></div><p>ГБЦ ЦЕХ · Симферополь</p><p class="muted" style="margin-top:6px">Схема базы v1. Данные заказов независимы от версий приложения.</p><p class="muted" style="margin-top:8px">Восстановление из JSON доступно для локальной версии.</p></div></div>';
+ '<div class="card"><div class="card-title">О приложении <span class="pill">v1.14 α</span></div><p>ГБЦ ЦЕХ · Симферополь</p><p class="muted" style="margin-top:6px">Схема базы v1. Данные заказов независимы от версий приложения.</p><p class="muted" style="margin-top:8px">Восстановление из JSON доступно для локальной версии.</p></div></div>';
 }
 function renderPrint(){
  const o=getItem('orders',state.printId);if(!o)return empty('!','Заказ не найден','Вернитесь в список заказов.');
@@ -1001,6 +1025,8 @@ document.addEventListener('click',e=>{
  case 'report-period':{const range=C.periodRange(d.period);state.reportFrom=range.from;state.reportTo=range.to;state.reportPreset=d.period;render();break;}
  case 'report-basis':state.reportBasis=d.basis==='accepted'?'accepted':'completed';render();break;
  case 'finance-view':state.financeView=d.view==='cash'?'cash':'analysis';render();break;
+ case 'finance-report':openFinanceReport();break;
+ case 'finance-pdf':outputFinanceReport(d.target);break;
  case 'remove-line':collectOrder();state.editor.value.lines.splice(+d.i,1);state.editor.changed=true;render();break;
  case 'add-money':collectOrder();state.editor.value[d.kind].push({id:C.uid(),date:C.localDay(),amount:0,note:'',...(d.kind==='costs'?{category:'Прочее'}:{})});state.editor.changed=true;render();break;
  case 'remove-money':collectOrder();state.editor.value[d.kind].splice(+d.i,1);state.editor.changed=true;render();break;
@@ -1039,7 +1065,7 @@ function onEvent(raw){
    return;
  }
  if(e.type==='mode'&&!e.configured){openLocal();return;}
- if(e.type==='account'){state.issuePayment=null;
+ if(e.type==='account'){state.issuePayment=null;state.financeReport=null;
    state.mode='cloud';state.account=e.signedIn?{uid:e.uid,email:e.email,name:e.name}:null;
    state.data={orders:[],estimates:[],clients:[],priceItems:[],expenses:[]};state.meta={};state.errors={};state.sending=new Set();state.converting=new Set();state.editor=null;state.clientId=null;state.clientSearch='';state.page='orders';state.drafts=state.account?parseStorage(draftKey(),{}):{};render();return;
  }
@@ -1067,6 +1093,6 @@ function onEvent(raw){
  if(e.type==='error'||e.type==='notice')notify(e.message);
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&state.issuePayment)cancelIssuePayment();});
-window.GBCNative={onEvent,back(){if(state.issuePayment){cancelIssuePayment();return;}if(state.page==='print')openOrder(state.printId);else if(state.page==='estimatePrint')openEstimate(state.estimateId);else if(state.page==='orderEdit'&&state.editor?.base){if(!state.editor.changed||confirm('Отменить несохранённые изменения?'))openOrder(state.editor.base.id);}else if(state.page==='estimateEdit')go('estimates');else if(['clientView','clientEdit'].includes(state.page))go('clients');else if(state.page!=='orders')go('orders');else if(previewBridge)previewBridge.closeCourse();}};
+window.GBCNative={onEvent,back(){if(state.issuePayment){cancelIssuePayment();return;}if(state.page==='financeReport')go('finance');else if(state.page==='print')openOrder(state.printId);else if(state.page==='estimatePrint')openEstimate(state.estimateId);else if(state.page==='orderEdit'&&state.editor?.base){if(!state.editor.changed||confirm('Отменить несохранённые изменения?'))openOrder(state.editor.base.id);}else if(state.page==='estimateEdit')go('estimates');else if(['clientView','clientEdit'].includes(state.page))go('clients');else if(state.page!=='orders')go('orders');else if(previewBridge)previewBridge.closeCourse();}};
 if(bridge){render();bridge.ready();}else openLocal();
 })();

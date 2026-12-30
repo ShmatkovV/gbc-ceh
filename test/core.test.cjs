@@ -301,3 +301,36 @@ console.log('PASS: paid and issued only, dated profit, 50/50, personal withdrawa
  assert.equal(old.category,'Аренда');assert.equal(C.partnerLedger([],[old]).categories[0].category,'Аренда');
 }
 console.log('PASS: contributions, multiple workshop loans, opening debt and prior repayment, full interest-free repayment, shared deduction, cancellation, period totals, legacy categories.');
+
+// Financial PDF data uses precisely the same accounting functions and hides customer identities.
+{
+ const d1='2025-01-01',d2='2025-01-02',d3='2025-01-03',d4='2025-01-04';
+ const loan=C.validateExpense({...C.fresh(),kind:'obligation',name:'Кредит на строительство',amount:50000,priorPaid:10000,date:d1});
+ const deposit=C.validateExpense({...C.fresh(),kind:'contribution',partner:'Виктор',amount:20000,date:d1});
+ const payment=C.validateExpense({...C.fresh(),kind:'shared',category:C.LOAN_CATEGORY,loanId:loan.id,amount:6000,date:d3});
+ const salary=C.validateExpense({...C.fresh(),kind:'shared',category:'Зарплата',amount:2000,date:d4});
+ const order=C.issueOrder(C.validateOrder({...C.blankOrder(),id:'p-report',number:1,client:'Частные данные клиента',phone:'+79000000000',acceptedDate:d2,completedDate:d2,status:'Готов',lines:[{...C.snapshotLine({name:'Работа',price:10000}),workDone:true}]}),10000,d2);
+ const r=C.financeReportData([order],[loan,deposit,payment,salary],d2,d4,'completed',d4);
+ const row=(section,label)=>r.sections.find(s=>s.title===section).rows.find(a=>a[0]===label).slice(1);
+ const number=s=>Number(s.replace(/[^\d.,-]/g,'').replace(',','.'));
+ assert.deepEqual(row('Движение кассы','Учтённый остаток на начало').map(number),[20000]);
+ assert.deepEqual(row('Движение кассы','Получено от клиентов').map(number),[10000]);
+ assert.deepEqual(row('Движение кассы','Погашение кредитов').map(number),[-6000]);
+ assert.deepEqual(row('Движение кассы','Учтённый остаток на конец периода').map(number),[22000]);
+ assert.deepEqual(row('Финансовый результат','Расчётный результат после расходов').map(number),[8000]);
+ assert.deepEqual(row('Накопительные счета партнёров','Остаток на конец периода').map(number),[21000,1000]);
+ assert.deepEqual(row('Общие обязательства цеха','Кредит на строительство').map(number),[50000,16000,34000,6000]);
+ assert.deepEqual(row('Общие списания по статьям','Зарплата').map(number),[2000]);
+ assert.equal(r.from,d2);assert.equal(r.to,d4);assert.equal(r.generatedDate,d4);
+ assert.equal(r.documentType,'finance');assert.equal(r.sections.length,5);
+ assert.doesNotMatch(JSON.stringify(r),/Частные данные клиента|79000000000|p-report/);
+ const missing=C.validateOrder({...C.blankOrder(),client:'Данные',acceptedDate:d2,completedDate:d2,status:'Готов',lines:[{...C.snapshotLine({name:'Деталь',price:1200}),kind:'part',purchasePrice:null}]});
+ const incomplete=C.financeReportData([missing],[],d2,d4,'completed',d4);
+ assert.ok(incomplete.notes.some(s=>s.includes('без закупочной цены')));
+ assert.ok(incomplete.sections[0].rows.some(a=>a[1]==='Не рассчитано'));
+ const predicted=C.financeReportData([missing],[],d2,d4,'accepted',d4);
+ assert.match(predicted.sections[0].note,/прогноз/);
+ assert.throws(()=>C.financeReportData([],[],d4,d2));
+ assert.equal(C.financeReportData([],[],'','','completed',d4).sections.length,5);
+}
+console.log('PASS: financial PDF snapshot, exact period cash opening/closing, profit/partner/loans/categories, missing-cost guards, privacy.');
