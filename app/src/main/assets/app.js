@@ -377,7 +377,7 @@ function renderExpenseHistory(ledger){
  (ledger.categories.length?ledger.categories.map(e=>financeRow(e.category,e.amount)).join(''):'<p class="muted small">Нет общих расходов за период.</p>')+
  '<div class="divider"></div>'+financeRow('Общие списания всего',ledger.sharedTotal)+financeRow('Списано с каждого',ledger.sharedTotal/2)+'</section>'+
  '<section><h2 class="finance-section-title">Расходы, взносы и выдачи за период</h2>'+
- (expenses.length?'<div class="card flush">'+expenses.map(e=>'<div class="price-row"><div class="grow"><b>'+h(C.expenseKind(e)==='withdrawal'?'Выдача · '+e.partner:C.expenseKind(e)==='contribution'?'Взнос · '+e.partner:C.expenseCategory(e.category))+'</b><span class="muted">'+h(e.name)+' · '+dateLabel(e.date)+(C.isLoanPayment(e)?' · основной долг '+fmt(e.principal)+' · проценты '+fmt(e.amount-e.principal):'')+(e.active===false?' · отменено':'')+'</span></div><b class="money">'+fmt(e.amount)+'</b><button class="btn secondary smallbtn" data-act="open-expense" data-id="'+h(e.id)+'">Изм.</button></div>').join('')+'</div>':empty('−','Нет расходов и выдач','Добавьте расход или выдачу партнёру.','new-expense','Добавить расход'))+draftCards('expenses')+'</section>';
+ (expenses.length?'<div class="card flush">'+expenses.map(e=>'<div class="price-row"><div class="grow"><b>'+h(C.expenseKind(e)==='withdrawal'?'Выдача · '+e.partner:C.expenseKind(e)==='contribution'?'Взнос · '+e.partner:C.expenseCategory(e.category))+'</b><span class="muted">'+h(e.name)+' · '+dateLabel(e.date)+(C.isLoanPayment(e)?' · '+h(getItem('expenses',e.loanId)?.name||'Кредит'):'')+(e.active===false?' · отменено':'')+'</span></div><b class="money">'+fmt(e.amount)+'</b><button class="btn secondary smallbtn" data-act="open-expense" data-id="'+h(e.id)+'">Изм.</button></div>').join('')+'</div>':empty('−','Нет расходов и выдач','Добавьте расход или выдачу партнёру.','new-expense','Добавить расход'))+draftCards('expenses')+'</section>';
 }
 function renderLedger(ledger){
  return '<section class="card"><div class="card-title">История начислений и списаний</div>'+
@@ -389,7 +389,7 @@ function renderLedger(ledger){
 }
 function renderCashSection(r,all,ledger){
  return '<section class="card"><div class="card-title">Касса цеха · учтённые деньги</div><div class="total-box"><span>Учтённый остаток сейчас</span><strong class="money">'+fmt(all.cashNet)+'</strong></div><button class="btn primary block" style="margin-top:12px" data-act="new-contribution">＋ Пополнить кассу</button>'+
- '<div class="divider"></div><div class="vstack finance-rows">'+financeRow('Получено от клиентов',r.receipts)+financeRow('Внесено партнёрами',r.contributions)+financeRow('Оплачено за запчасти',-r.paidPurchases)+financeRow('Прямые расходы заказов',-r.orderCosts)+financeRow('Общие расходы (с процентами)',-r.overhead)+financeRow('Погашен основной долг',-r.loanPrincipal)+financeRow('Личные выдачи партнёрам',-r.withdrawals)+'</div><div class="total-box"><span>Денежный результат за период</span><strong class="money">'+fmt(r.cashNet)+'</strong></div>'+
+ '<div class="divider"></div><div class="vstack finance-rows">'+financeRow('Получено от клиентов',r.receipts)+financeRow('Внесено партнёрами',r.contributions)+financeRow('Оплачено за запчасти',-r.paidPurchases)+financeRow('Прямые расходы заказов',-r.orderCosts)+financeRow('Общие расходы',-r.overhead)+financeRow('Погашен основной долг',-r.loanPrincipal)+financeRow('Личные выдачи партнёрам',-r.withdrawals)+'</div><div class="total-box"><span>Денежный результат за период</span><strong class="money">'+fmt(r.cashNet)+'</strong></div>'+
  (all.purchasesWithoutDate||all.unknownPurchaseAll?banner('Касса неполная: '+all.purchasesWithoutDate+' поз. без даты оплаты поставщику и '+all.unknownPurchaseAll+' поз. без закупочной цены. Такие закупки не отражены как фактически оплаченные; в начислениях по заказам известная себестоимость учтена.',''):'')+
  '<div class="divider"></div>'+financeRow('Долги клиентов (все даты)',r.receivables)+'<p class="muted small finance-note">Касса показывает отражённое движение денег по датам. Остатки партнёров включают доли по закрытым оплаченным заказам, собственные взносы и списания.</p></section>'+
  renderObligations()+partnerPeriod(ledger)+renderExpenseHistory(ledger)+renderLedger(ledger);
@@ -397,7 +397,7 @@ function renderCashSection(r,all,ledger){
 function renderObligations(){
  const a=C.obligationSummary(state.data.expenses),cancelled=state.data.expenses.filter(e=>C.expenseKind(e)==='obligation'&&e.active===false);
  return '<section class="card"><div class="card-title">Общие обязательства цеха</div><p class="muted small">Кредиты и займы · за всё время</p>'+
- financeRow('Первоначальная сумма',a.total)+financeRow('Погашено основного долга',a.paid)+financeRow('Уплачено процентов (в учёте)',a.interest)+
+ financeRow('Первоначальная сумма',a.total)+financeRow('Погашено',a.paid)+
  '<div class="total-box"><span>Остаток долга</span><strong class="money">'+fmt(a.remaining)+'</strong></div>'+
  (a.obligations.length?a.obligations.map(o=>'<div class="loan-card"><div class="row between"><b>'+h(o.name)+'</b><button class="btn light smallbtn" data-act="open-expense" data-id="'+h(o.id)+'">Изм.</button></div><p class="muted small">'+dateLabel(o.date)+'</p>'+financeRow('Сумма',o.amount)+financeRow('Погашено',o.paid)+financeRow('Остаток',o.remaining)+(o.remaining<0?banner('Проверьте платежи: погашено больше суммы обязательства.','bad'):'')+'<button class="btn secondary block smallbtn" data-act="new-loan-payment" data-id="'+h(o.id)+'">Внести платёж</button></div>').join(''):'<p class="muted small" style="margin-top:12px">Кредиты пока не добавлены.</p>')+
  (cancelled.length?'<div class="muted small">Отменённые записи</div>'+cancelled.map(o=>'<div class="sumrow"><span>'+h(o.name)+'</span><button class="btn light smallbtn" data-act="open-expense" data-id="'+h(o.id)+'">Изм.</button></div>').join(''):'')+
@@ -415,18 +415,18 @@ function renderFinance(){
  '<div class="vstack">'+partnerPeriod(ledger)+
  '<section class="card"><div class="card-title">'+(isActual?'Анализ выполненных заказов':'Расчёт по принятым заказам')+'</div><div class="period-chips"><button class="chip '+(isActual?'active':'')+'" data-act="report-basis" data-basis="completed">Выполненные</button><button class="chip '+(!isActual?'active':'')+'" data-act="report-basis" data-basis="accepted">Принятые</button></div><p class="muted small finance-note">'+(isActual?'По дате выполнения (статус «Готов» или «Выдан»), включая задолженность. Это анализ, а не начисление на счета.':'По дате приёмки, включая незавершённые. Это прогноз, не заработанная прибыль.')+'</p>'+
  '<div class="vstack finance-rows"><div class="sumrow"><span>Заказов в расчёте</span><b>'+h(r.picked.length)+'</b></div>'+financeRow('Выручка за работы',r.works)+financeRow('Продажа запчастей',r.parts)+(r.unknownLines?financeRow('Не распределено по типам',r.unknownRevenue):'')+financeRow(r.missingPurchase?'Известная себестоимость запчастей':'Себестоимость запчастей',-r.partCost)+financeRow('Маржа на запчастях',r.partMargin)+
- '<div class="divider"></div>'+financeRow('Прочие прямые расходы этих заказов',-r.otherCosts)+financeRow('Общие расходы за период (с процентами)',-r.overhead)+'</div>'+
+ '<div class="divider"></div>'+financeRow('Прочие прямые расходы этих заказов',-r.otherCosts)+financeRow('Общие расходы за период',-r.overhead)+'</div>'+
  (incomplete?banner('Расчёт прибыли не завершён: '+(r.missingPurchase?r.missingPurchase+' поз. без закупочной цены. ':'')+(r.unknownLines?r.unknownLines+' поз. без типа работы / запчасти. ':'')+'Уточните данные в заказах.','bad'):'')+
  (isActual&&r.undatedCompleted?banner('Завершённых заказов без даты выполнения: '+r.undatedCompleted+' (все даты). Уточните старые записи.',''):'')+
  '<div class="total-box"><span>'+(isActual?'Расчётный результат после общих расходов':'Расчётный результат (прогноз)')+'</span><strong class="money">'+(r.profit===null?'—':fmt(r.profit))+'</strong></div>'+
- '<p class="muted small finance-note">Личные выдачи и взносы, а также погашение основного долга не меняют прибыль цеха. Проценты по кредиту — общие расходы. На накопительные счета начисляются только полностью оплаченные и выданные заказы.</p></section>'+
+ '<p class="muted small finance-note">Личные выдачи и взносы, а также погашение основного долга не меняют прибыль цеха. На накопительные счета начисляются только полностью оплаченные и выданные заказы.</p></section>'+
  '<section><h2 class="finance-section-title">Заказы в расчёте</h2>'+(r.picked.length?r.picked.slice().sort((a,b)=>String((isActual?b.completedDate:b.acceptedDate)||'').localeCompare(String((isActual?a.completedDate:a.acceptedDate)||''))).map(o=>{const a=C.orderMoney(o);return '<button class="order-card" data-act="open-order" data-id="'+h(o.id)+'"><div class="status-line"><span class="muted">'+h(number(o))+' · '+dateLabel(isActual?o.completedDate:o.acceptedDate)+'</span>'+statusPill(o.status)+'</div><div class="order-title">'+h(o.client)+' · '+h(o.car||o.detail)+'</div><div class="statline"><span class="muted">Результат до общих расходов</span><b class="money">'+(a.profit===null?'—':fmt(a.profit))+'</b></div></button>';}).join(''):empty('₽','Нет заказов за период','Выберите другой период или тип расчёта.'))+'</section>'+
  renderExpenseHistory(ledger)+'</div>';
 }
 
 function openExpense(id,draft=null,kind='shared',partner='Виктор',category='Прочее',loanId=''){
  const p=id?getItem('expenses',id):null;if(id&&!p&&!draft)return;
- const v=draft?clone(draft.value):p?clone(p):{...C.fresh(),kind,category,loanId,partner:C.PARTNERS.includes(partner)?partner:'Виктор',name:'',date:C.localDay(),amount:'',priorPaid:0,principal:'',active:true};
+ const v=draft?clone(draft.value):p?clone(p):{...C.fresh(),kind,category,loanId,partner:C.PARTNERS.includes(partner)?partner:'Виктор',name:'',date:C.localDay(),amount:'',priorPaid:0,active:true};
  v.kind=C.expenseKind(v);if(v.kind==='shared')v.category=C.expenseCategory(v.category);
  if(['contribution','obligation'].includes(v.kind)||C.isLoanPayment(v))state.financeView='cash';
  state.editor={collection:'expenses',value:v,base:p?clone(p):null,changed:!!draft,draft,conflict:!!draft&&!!p&&(draft.value.revision!==p.revision+1||draft.status==='conflict')};
@@ -445,13 +445,13 @@ function loanSelect(e){
 function renderExpenseEditor(){
  const ed=state.editor,e=ed.value,kind=C.expenseKind(e),obligation=kind==='obligation',contribution=kind==='contribution',personal=kind==='withdrawal'||contribution,payment=C.isLoanPayment(e),labels={obligation:['Добавить кредит / заём','Изменить обязательство','Сохранить обязательство','Укажите уже полученный кредит. Это не новый приход денег.'],contribution:['Пополнение кассы','Изменить взнос','Сохранить взнос','Увеличивается касса и счёт вносившего партнёра, не прибыль.'],withdrawal:['Выдача партнёру','Изменить выдачу','Сохранить выдачу','Списывается только со счёта получателя'],shared:['Общий расход','Изменить расход','Сохранить расход','Списывается с обоих по 50%']},[newLabel,editLabel,saveLabel,sub]=labels[kind];
  const date=field('date',obligation?'Дата получения кредита':'Дата',e.date,{type:'date',extra:'max="'+C.localDay()+'" '});
- const amount=field('amount',obligation?'Первоначальная сумма, ₽':payment?'Сумма всего платежа, ₽':'Сумма, ₽',e.amount,{type:'number',extra:'min="0" step="1" inputmode="numeric"'});
- return '<button class="nav-back" data-act="nav" data-page="finance">Финансы / касса</button>'+heading(ed.base?editLabel:newLabel,sub)+
+ const amount=field('amount',obligation?'Первоначальная сумма, ₽':payment?'Сумма платежа, ₽':'Сумма, ₽',e.amount,{type:'number',extra:'min="0" step="1" inputmode="numeric"'});
+ return '<button class="nav-back" data-act="nav" data-page="finance">Финансы / касса</button>'+heading(payment?(ed.base?'Изменить платёж':'Погашение кредита'):(ed.base?editLabel:newLabel),sub)+
  (ed.conflict?banner('Запись уже изменена с другого устройства.','bad')+'<div class="toolbar" style="margin-bottom:13px"><button class="btn secondary" data-act="reload-current">Облачная версия</button><button class="btn danger" data-act="rebase">Использовать черновик</button></div>':'')+
  '<div class="card"><div class="formgrid" id="expense-form">'+(obligation?'':personal?field('partner',contribution?'Кто вносит':'Получатель',e.partner||'Виктор',{type:'select',options:C.PARTNERS,full:true}):expenseCategoryField(e))+
  (payment?loanSelect(e):'')+field('name',obligation?'Название кредита *':'Комментарий (необязательно)',e.name,{full:true})+date+amount+
- (obligation?field('priorPaid','Основной долг погашен до начала учёта, ₽',e.priorPaid??0,{type:'number',full:true,extra:'min="0" step="1" inputmode="numeric"'}):payment?field('principal','Из суммы платежа — основной долг, ₽',e.principal??'',{type:'number',full:true,extra:'min="0" step="1" inputmode="numeric"'}):'')+
- '<label class="checkline field full" style="flex-direction:row"><input name="active" type="checkbox"'+(e.active!==false?' checked':'')+'> Учитывать в финансах</label></div><div class="divider"></div><button class="btn primary block" data-act="save-expense"'+(ed.conflict?' disabled':'')+'>'+saveLabel+'</button><p class="muted small finance-note">'+(obligation?'Ранее погашенная часть уменьшает долг, но не списывается из кассы повторно.':payment?'Проценты = весь платёж минус основной долг. Вся сумма списывается с Виктора и Тимура поровну.':personal?'Не относится к себестоимости или прибыли заказа.':'Не дублируйте расход, уже внесённый в заказ-наряд.')+'</p></div>';
+ (obligation?field('priorPaid','Основной долг погашен до начала учёта, ₽',e.priorPaid??0,{type:'number',full:true,extra:'min="0" step="1" inputmode="numeric"'}):'')+
+ '<label class="checkline field full" style="flex-direction:row"><input name="active" type="checkbox"'+(e.active!==false?' checked':'')+'> Учитывать в финансах</label></div><div class="divider"></div><button class="btn primary block" data-act="save-expense"'+(ed.conflict?' disabled':'')+'>'+(payment?'Сохранить платёж':saveLabel)+'</button><p class="muted small finance-note">'+(obligation?'Ранее погашенная часть уменьшает долг, но не списывается из кассы повторно.':payment?'Весь платёж уменьшает задолженность по выбранному кредиту и списывается с Виктора и Тимура поровну.':personal?'Не относится к себестоимости или прибыли заказа.':'Не дублируйте расход, уже внесённый в заказ-наряд.')+'</p></div>';
 }
 function collectExpense(){if(state.page!=='expenseEdit')return;$$('#expense-form [name]').forEach(x=>state.editor.value[x.name]=x.type==='checkbox'?x.checked:x.value);}
 function renderSettings(){
@@ -459,7 +459,7 @@ function renderSettings(){
  return heading('Настройки','Аккаунт, база и резервное копирование')+cloudNotice()+
  '<div class="vstack"><div class="card"><div class="card-title">Аккаунт и синхронизация</div><div class="sumrow"><span>Режим</span><b>'+h(state.mode==='local'?'Локальная проверка':s[0])+'</b></div>'+(state.account?'<div class="divider"></div><p><b>'+h(state.account.name||'Аккаунт Google')+'</b></p><p class="muted">'+h(state.account.email||'')+'</p><button class="btn secondary block" style="margin-top:12px" data-act="logout">Выйти</button>':'<p class="muted" style="margin-top:10px">Google Firebase подключается в Android-сборке после настройки проекта. Эта проверочная версия не синхронизирует данные.</p>')+'</div>'+
  '<div class="card"><div class="card-title">Резервная копия</div><p class="muted">Выгрузите сохранённые заказы, предварительные заказ-наряды, клиентов, прайс, расходы и локальные черновики в JSON. Храните файл в защищённом месте; в нём могут быть персональные данные.</p><button class="btn secondary block" data-act="backup" style="margin-top:13px">Сохранить резервную копию</button>'+(state.mode==='local'?'<button class="btn secondary block" data-act="restore-backup">Восстановить из JSON</button>':'')+'</div>'+
- '<div class="card"><div class="card-title">О приложении <span class="pill">v1.12 α</span></div><p>ГБЦ ЦЕХ · Симферополь</p><p class="muted" style="margin-top:6px">Схема базы v1. Данные заказов независимы от версий приложения.</p><p class="muted" style="margin-top:8px">Восстановление из JSON доступно для локальной версии.</p></div></div>';
+ '<div class="card"><div class="card-title">О приложении <span class="pill">v1.13 α</span></div><p>ГБЦ ЦЕХ · Симферополь</p><p class="muted" style="margin-top:6px">Схема базы v1. Данные заказов независимы от версий приложения.</p><p class="muted" style="margin-top:8px">Восстановление из JSON доступно для локальной версии.</p></div></div>';
 }
 function renderPrint(){
  const o=getItem('orders',state.printId);if(!o)return empty('!','Заказ не найден','Вернитесь в список заказов.');
@@ -819,7 +819,7 @@ function saveEditor(col,stay=false,issued=false){
   else if(col==='estimates'){collectEstimate();v=C.validateEstimate(clone(ed.value));}
   else if(col==='priceItems'){collectPrice();C.title(ed.value.category,'Категория услуги');v=C.validatePrice(clone(ed.value));}
   else if(col==='clients'){collectClient();v=C.validateClient(clone(ed.value));}
-  else {collectExpense();v=C.validateExpense(clone(ed.value));if(v.date>C.localDay())throw Error('Укажите дату не позже сегодня');C.validateExpenseRelations([...state.data.expenses.filter(e=>e.id!==v.id),v]);}
+  else {collectExpense();v=C.validateExpense(clone(ed.value));if(v.date>C.localDay())throw Error('Укажите дату не позже сегодня');const affected=[v,ed.base].filter(Boolean).map(e=>C.expenseKind(e)==='obligation'?e.id:C.isLoanPayment(e)?e.loanId:null).filter(Boolean);C.validateExpenseRelations([...state.data.expenses.filter(e=>e.id!==v.id),v],true,affected);}
   const actual=getItem(col,v.id);
   if(col==='estimates'&&actual?.convertedOrderId)throw Error('Смета уже преобразована. Откройте рабочий заказ.');
   if(ed.base&&actual&&actual.revision!==ed.base.revision){
@@ -902,7 +902,7 @@ function restoreLocalBackup(raw){
      }
      next[col]=rows;
    }
-   C.validateExpenseRelations(next.expenses);
+   C.validateExpenseRelations(next.expenses,true);
    next.counter=Math.max(0,...next.orders.map(o=>o.number));
    next.estimateCounter=Math.max(0,...next.estimates.map(o=>o.number));
    if(!confirm('Восстановить '+next.orders.length+' заказов, '+next.estimates.length+' смет и '+next.clients.length+' клиентов? Текущая локальная база будет заменена.'))return;

@@ -9,7 +9,7 @@ const DIRECT_COST_CATEGORIES=['Материалы','Сторонние рабо�
 const expenseKind=e=>['withdrawal','contribution','obligation'].includes(e.kind)?e.kind:'shared';
 const expenseCategory=(value,categories=EXPENSE_CATEGORIES)=>(categories.includes(value)||(categories===EXPENSE_CATEGORIES&&LEGACY_EXPENSE_CATEGORIES.includes(value)))?value:'Прочее';
 const isLoanPayment=e=>expenseKind(e)==='shared'&&e.category===LOAN_CATEGORY;
-const loanPrincipal=e=>isLoanPayment(e)?integer(e.principal,'Основной долг'):0;
+const loanPrincipal=e=>isLoanPayment(e)?integer(e.amount,'Сумма платежа'):0;
 const SCHEMA=1,STATUSES=['Принят','Дефектовка','Ожидает согласования','В работе','Ожидает запчасти','Готов','Выдан','Отменён'];
 const CATALOG=[
  ['wash','Мойка ГБЦ','ГБЦ',1500,'Подготовка'],
@@ -190,12 +190,11 @@ function report(orders,expenses,from='',to=''){
  const activeExpenses=expenses.filter(e=>e.active!==false&&matchDate(e.date));
  const shared=activeExpenses.filter(e=>expenseKind(e)==='shared');
  const principal=shared.reduce((s,e)=>s+loanPrincipal(e),0);
- const interest=shared.filter(isLoanPayment).reduce((s,e)=>s+integer(e.amount)-loanPrincipal(e),0);
  const overhead=shared.reduce((s,e)=>s+integer(e.amount),0)-principal;
  const withdrawals=activeExpenses.filter(e=>expenseKind(e)==='withdrawal').reduce((s,e)=>s+integer(e.amount),0);
  const contributions=activeExpenses.filter(e=>expenseKind(e)==='contribution').reduce((s,e)=>s+integer(e.amount),0);
  const receivables=noncancel.reduce((s,o)=>s+Math.max(0,balance(o)),0);
- return {invoiced,receipts,orderCosts,overhead,withdrawals,contributions,loanPrincipal:principal,loanInterest:interest,netCash:receipts+contributions-orderCosts-overhead-principal-withdrawals,receivables,orders:noncancel.filter(o=>matchDate(o.acceptedDate)).length};
+ return {invoiced,receipts,orderCosts,overhead,withdrawals,contributions,loanPrincipal:principal,netCash:receipts+contributions-orderCosts-overhead-principal-withdrawals,receivables,orders:noncancel.filter(o=>matchDate(o.acceptedDate)).length};
 }
 
 /** Opening obligations are records of existing debt, not current cash receipts. */
@@ -215,31 +214,35 @@ function validateExpense(e){
    v.name=String(e.name||'').trim().slice(0,200)||(kind==='withdrawal'?'Выдача '+e.partner:kind==='contribution'?'Взнос '+e.partner:v.category);
    if(isLoanPayment(v)){
      if(!/^[A-Za-z0-9_-]{1,100}$/.test(String(e.loanId||'')))throw Error('Выберите кредит из общих обязательств');
-     v.loanId=e.loanId;v.principal=integer(e.principal,'Основной долг');
-     if(amount<=0||v.principal>amount)throw Error('Основной долг не может превышать сумму платежа; платёж должен быть больше нуля');
+     v.loanId=e.loanId;v.principal=amount; // legacy v1.12 field retained as a mirror only
+     if(amount<=0)throw Error('Укажите сумму платежа больше нуля');
    }
  }
  return v;
 }
-/** Outstanding principal, not the sum of interest or historical cash deposits. */
+/** Interest-free workshop debt: every recorded repayment reduces the principal in full. */
 function obligationSummary(expenses,today=localDay()){
  const active=expenses.filter(e=>e.active!==false&&inPeriod(e.date,'',today));
  const obligations=active.filter(e=>expenseKind(e)==='obligation').map(e=>{
    const payments=active.filter(x=>isLoanPayment(x)&&x.loanId===e.id);
-   const priorPaid=integer(e.priorPaid??0),principal=payments.reduce((sum,p)=>sum+loanPrincipal(p),0),interest=payments.reduce((sum,p)=>sum+integer(p.amount)-loanPrincipal(p),0),amount=integer(e.amount);
-   return {...e,amount,priorPaid,principal,interest,paid:priorPaid+principal,remaining:amount-priorPaid-principal,payments};
+   const priorPaid=integer(e.priorPaid??0),principal=payments.reduce((sum,p)=>sum+loanPrincipal(p),0),amount=integer(e.amount);
+   return {...e,amount,priorPaid,principal,paid:priorPaid+principal,remaining:amount-priorPaid-principal,payments};
  }).sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id));
  const sum=k=>obligations.reduce((s,x)=>s+x[k],0);
- return {obligations,total:sum('amount'),paid:sum('paid'),remaining:sum('remaining'),interest:sum('interest')};
+ return {obligations,total:sum('amount'),paid:sum('paid'),remaining:sum('remaining')};
 }
-function validateExpenseRelations(rows){
+function validateExpenseRelations(rows,allowLegacyOverpayment=false,affectedLoanIds=null){
  const active=rows.filter(e=>e.active!==false),loans=new Map(active.filter(e=>expenseKind(e)==='obligation').map(e=>[e.id,e])),principal=new Map();
  for(const p of active.filter(isLoanPayment)){
    const loan=loans.get(p.loanId);
    if(!loan)throw Error('Платёж должен быть связан с действующим кредитом. Нельзя отменить кредит с проведёнными платежами.');
    if(p.date<loan.date)throw Error('Дата платежа не может быть раньше даты кредита');
    const total=(principal.get(loan.id)||0)+loanPrincipal(p);
-   if(total+integer(loan.priorPaid??0)>integer(loan.amount))throw Error('Погашение основного долга превышает остаток по кредиту «'+loan.name+'»');
+   if(total+integer(loan.priorPaid??0)>integer(loan.amount)){
+     const legacy=active.filter(e=>isLoanPayment(e)&&e.loanId===loan.id);
+     const oldValid=allowLegacyOverpayment&&(!affectedLoanIds||!affectedLoanIds.includes(loan.id))&&legacy.every(e=>Number.isSafeInteger(Number(e.principal))&&Number(e.principal)>=0&&Number(e.principal)<=Number(e.amount))&&legacy.reduce((sum,e)=>sum+Number(e.principal),integer(loan.priorPaid??0))<=integer(loan.amount);
+     if(!oldValid)throw Error('Сумма платежей превышает остаток по кредиту «'+loan.name+'»');
+   }
    principal.set(loan.id,total);
  }
  return true;
