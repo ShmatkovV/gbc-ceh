@@ -11,7 +11,7 @@ for n in ['core.js','app.js','app.css','fonts']:
  else:shutil.copy2(p,out/n)
 for n in ['desktop.css','icon-192.png','icon-512.png','manifest.webmanifest']:
  shutil.copy2(desktop/n,out/n)
-for n in ['index.html','cloud-bridge.js']:
+for n in ['index.html','cloud-bridge.js','viewer.html','viewer-bridge.js','viewer.js','viewer.css']:
  shutil.copy2(root/n,out/n)
 config_file=Path(os.environ['GBC_WEB_CONFIG'])
 cfg=json.loads(config_file.read_text());assert cfg['projectId']=='gbc-e60c0' and cfg['authDomain']=='gbc-e60c0.firebaseapp.com'

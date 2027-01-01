@@ -6,6 +6,25 @@ service cloud.firestore {
       return own(uid) && request.auth.token.email == "__GBC_OWNER_EMAIL__" && request.auth.token.email_verified == true &&
              request.auth.token.firebase.sign_in_provider == "google.com";
     }
+    // A single administrator-managed ACL. Only a verified Google identity
+    // named in this document can read the specified owner's workspace.
+    function verifiedGoogle() {
+      return request.auth != null && request.auth.token.email_verified == true &&
+             request.auth.token.firebase.sign_in_provider == "google.com";
+    }
+    function viewerIdentity(acl) {
+      return verifiedGoogle() && acl.email is string && acl.workspaceUid is string &&
+             request.auth.token.email == acl.email;
+    }
+    function viewerPath() { return /databases/$(database)/documents/viewerAccess/partner; }
+    function viewerOf(uid) {
+      return verifiedGoogle() && exists(viewerPath()) &&
+             viewerIdentity(get(viewerPath()).data) && get(viewerPath()).data.workspaceUid == uid;
+    }
+    match /viewerAccess/partner {
+      allow get: if viewerIdentity(resource.data) || account(resource.data.workspaceUid);
+      allow list, create, update, delete: if false;
+    }
     function epochPath(uid) { return /databases/$(database)/documents/users/$(uid)/meta/writeRevision; }
     function migrationPath(uid) { return /databases/$(database)/documents/users/$(uid)/meta/migration; }
     function writing(uid) {
@@ -61,7 +80,7 @@ service cloud.firestore {
     }
     match /users/{uid}/orders/{id} {
       allow create: if account(uid) && importing(uid) && importedNumber(id);
-      allow read: if account(uid);
+      allow read: if account(uid) || viewerOf(uid);
       allow create: if account(uid) && writing(uid) && createV1() && request.resource.data.id == id && linkedOrder(uid, id) && validClientLink(uid) &&
         request.resource.data.number is int && request.resource.data.number > 0 &&
         request.resource.data.number == getAfter(/databases/$(database)/documents/users/$(uid)/meta/orderCounter).data.last &&
@@ -75,7 +94,7 @@ service cloud.firestore {
     }
     match /users/{uid}/estimates/{id} {
       allow create: if account(uid) && importing(uid) && importedNumber(id) && validEstimateStatus();
-      allow read: if account(uid);
+      allow read: if account(uid) || viewerOf(uid);
       allow create: if account(uid) && writing(uid) && createV1() && request.resource.data.id == id && validClientLink(uid) &&
         validEstimateStatus() && request.resource.data.convertedOrderId == null &&
         request.resource.data.number is int && request.resource.data.number > 0 &&
@@ -94,14 +113,14 @@ service cloud.firestore {
     }
     match /users/{uid}/clients/{id} {
       allow create: if account(uid) && importing(uid) && importedRecord(id) && validClient();
-      allow read: if account(uid);
+      allow read: if account(uid) || viewerOf(uid);
       allow create: if account(uid) && writing(uid) && createV1() && request.resource.data.id == id && validClient();
       allow update: if account(uid) && writing(uid) && nextRevision() && validClient();
       allow delete: if false;
     }
     match /users/{uid}/priceItems/{id} {
       allow create: if account(uid) && importing(uid) && importedRecord(id) && request.resource.data.price is int && request.resource.data.price >= 0;
-      allow read: if account(uid);
+      allow read: if account(uid) || viewerOf(uid);
       allow create: if account(uid) && writing(uid) && createV1() && request.resource.data.id == id &&
         request.resource.data.price is int && request.resource.data.price >= 0;
       allow update: if account(uid) && writing(uid) && nextRevision() &&
@@ -110,7 +129,7 @@ service cloud.firestore {
     }
     match /users/{uid}/expenses/{id} {
       allow create: if account(uid) && importing(uid) && importedRecord(id);
-      allow read: if account(uid);
+      allow read: if account(uid) || viewerOf(uid);
       allow create: if account(uid) && writing(uid) && createV1() && request.resource.data.id == id;
       allow update: if account(uid) && writing(uid) && nextRevision();
       allow delete: if false;

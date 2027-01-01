@@ -1,7 +1,14 @@
-# ГБЦ ЦЕХ 1.17 — web cloud testing branch
+# ГБЦ ЦЕХ 1.18 — cloud hosting and partner read-only cabinet
 
-Единая UI/financial core из Android-версии 1.16. Cloud Hosting: standalone web/PWA, owner Google login, Firestore transactions, global write revision protecting against concurrent contribution/settlement changes, atomic empty-database migration preserving order numbers and all five collections. Native Android APK 1.16 remains local; future native cloud build must observe these new write-revision rules before it can join the same database. Do not deploy the repository-root Firestore rules to `gbc-e60c0` (they are the older draft); use `cloud/firestore.rules.template` with the verified owner email substituted privately. Never write user credentials, account identifiers, or real client records into the public repo.
+The owner continues using the existing web app and signed Android APK. The partner visits `/viewer.html`, a separate named Firebase app with session-only Google persistence, a memory-only Firestore cache, and no data-writing API. Finance uses the same `core.js` as the owner app. No account IDs, emails, credentials or real records are included in public assets or this repository.
 
-## Build
+## Access
+Deploy only the owner-specific copy of `cloud/firestore.rules.template`, preserving the existing owner email substitution. In the Firebase console, an administrator creates `viewerAccess/partner` with exactly two string fields: `email` (the partner's verified Google identity) and `workspaceUid` (the owner UID). The ACL is readable only by the designated partner and owner. No client can create, edit, list or delete it. The five business collections permit the partner to read that exact workspace only; every existing creation and update condition remains owner-only, and metadata remains owner-only. ACL changes and authorization errors terminate the viewing session. For revocation, remove or change the administrator-managed ACL. Do not grant the partner a Firebase console/IAM role.
+
+## Build and deploy
 `GBC_WEB_CONFIG=/private/firebase-web-config.json python3 cloud/build.py`
-The SDK client config is Firebase's public web app configuration, not an administrative key. Output `cloud/public` contains no client/order data. Test: `node cloud/cloud.test.cjs`, `node test/core.test.cjs`, `node test/ui.test.cjs`. Deployment in the owner's Firebase CLI session: `cd cloud` and `firebase deploy --config firebase.hosting.json --only hosting --project gbc-e60c0`. Firebase rules were published separately in Console. Rules use default-deny outside the owner's exact verified Google account. No other user is authorized. The simulator tests are not a full integration test. Import must be into an empty cloud database before seeding price items or adding orders, max 350 records, automatic refusal if not empty, backed up originals retained. Do not test by creating disposable orders in the production database before migration.
+The public app output contains no ACL/private ID or customer data. Test:
+`node cloud/viewer.test.cjs && node cloud/cloud.test.cjs && node test/core.test.cjs && node test/ui.test.cjs && node test/native-finance.test.cjs`.
+Publish hosting with the owner's local Firebase CLI:
+`cd cloud && firebase deploy --config firebase.hosting.json --only hosting --project gbc-e60c0`.
+Use the already verified owner-specific Rules template via Firebase Console separately; never deploy the old root rules. The production database must not contain disposable test orders. Only the partner can confirm sign-in under their own Google account.

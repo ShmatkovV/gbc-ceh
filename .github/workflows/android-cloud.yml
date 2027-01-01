@@ -26,7 +26,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: node test/core.test.cjs && node test/ui.test.cjs && node cloud/cloud.test.cjs && node test/native-finance.test.cjs
+      - run: node test/core.test.cjs && node test/ui.test.cjs && node cloud/cloud.test.cjs && node cloud/viewer.test.cjs && node test/native-finance.test.cjs
       - name: Configure registered Firebase Android client
         env:
           CONFIG: ${{ secrets.GBC_ANDROID_CONFIG_JSON }}
