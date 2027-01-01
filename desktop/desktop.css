@@ -1,0 +1,56 @@
+/* Desktop overrides only; the Android styles and documents remain shared. */
+body{margin:0}
+#desktop-lock[hidden],#desktop-import[hidden]{display:none!important}
+#desktop-lock{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;background:#171717e8;padding:24px;color:#171717}
+.desktop-lock-card{max-width:480px;background:#fff;padding:26px;border-radius:12px;box-shadow:0 12px 40px #0005}
+.desktop-lock-card h2{margin-bottom:12px}.desktop-lock-card .btn{margin-top:16px}
+.desktop-cash-chart{margin:12px 0 16px}
+.desktop-chart-row{display:grid;grid-template-columns:130px minmax(0,1fr) minmax(100px,auto);align-items:center;gap:12px;margin:12px 0}
+.desktop-chart-track{height:13px;border-radius:3px;background:#eee;overflow:hidden}
+.desktop-chart-bar{height:100%;background:#151515;border-radius:3px;min-width:0}
+.desktop-chart-bar.outgoing{background:#777}
+.desktop-chart-row b{text-align:right;font-variant-numeric:tabular-nums}
+.desktop-report-actions .btn{flex:1}
+.desktop-install-help{margin-top:10px}
+@media screen and (min-width:850px){
+ :root{--desktop-sidebar:220px;--desktop-header:74px}
+ #header{position:sticky;top:0;z-index:20;background:#111;border-bottom:1px solid #222}
+ #header .header-inner{max-width:none;height:var(--desktop-header);padding:12px 30px}
+ #nav{position:fixed;left:0;top:var(--desktop-header);right:auto;bottom:0;width:var(--desktop-sidebar);border-top:0;border-right:1px solid #ddd;display:block;padding:18px 12px 20px}
+ #nav .nav-inner{width:100%;height:auto;display:flex;flex-direction:column;gap:6px;padding:0}
+ #nav button{flex-direction:row;justify-content:flex-start;gap:12px;padding:13px 15px;min-height:48px;font-size:15px;text-align:left;border-radius:7px}
+ #nav button.active{background:#171717;color:#fff}
+ #nav .navico{width:22px;height:22px}
+ #main{margin-left:var(--desktop-sidebar);margin-right:auto;max-width:1350px;padding:26px 32px 38px;min-height:calc(100vh - var(--desktop-header))}
+ #main h1{font-size:30px}
+ #main .section-head{margin-bottom:20px}
+ #main #order-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;align-items:start}
+ #main #order-list>.order-card{margin:0;height:100%}
+ #main #order-list>.empty{grid-column:1/-1}
+ #main.desktop-finance>.vstack{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:16px}
+ #main.desktop-finance>.vstack>.card.flush{grid-column:1/-1}
+ #main.desktop-finance>.vstack>section:not(.card){grid-column:1/-1}
+ #main.desktop-finance .account-grid{gap:16px}
+ #main.desktop-finance .account-balance{font-size:30px}
+ #main.desktop-finance .finance-tabs{max-width:520px}
+ #main.desktop-finance .finance-filter{max-width:100%}
+ #main.desktop-finance .period-chips{flex-wrap:wrap}
+ #main.desktop-finance .finance-pdf-action{width:auto;min-width:240px}
+ #main.desktop-finance .operation-actions{min-width:160px}
+ #main.desktop-document{max-width:1020px}
+ .finance-report-paper,.print-paper,.estimate-paper{max-width:850px;margin:18px auto 0;padding:24px}
+ .report-section table{font-size:13px}
+ .report-section th,.report-section td{padding:9px 10px}
+ .report-cash-hero>strong{font-size:36px}
+ .desktop-report-actions{display:flex;gap:10px;justify-content:flex-start}
+ .desktop-report-actions .btn{flex:0 1 auto;min-width:180px}
+}
+@media(max-width:500px){
+ .desktop-chart-row{grid-template-columns:1fr auto;gap:5px}
+ .desktop-chart-track{grid-row:2;grid-column:1/-1}
+}
+@media print{
+ #header,#nav,#desktop-lock,.desktop-cash-chart,.desktop-install-help{display:none!important}
+ #main{margin:0!important;padding:0!important;max-width:none!important}
+ .finance-report-paper,.print-paper,.estimate-paper{max-width:none;margin:0;padding:0;border:0}
+}

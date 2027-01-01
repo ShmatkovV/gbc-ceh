@@ -1,0 +1,18 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const C=require('../app/src/main/assets/core.js');
+const {csvCell,financeCSV,cashChartData}=require('./desktop.js');
+assert.equal(csvCell('−1 200,50 ₽',true),'-1200,50');
+assert.equal(csvCell('=HYPERLINK("https://bad.example")'),'"\'=HYPERLINK(""https://bad.example"")"');
+assert.equal(csvCell('+79990000000'),'"\'+79990000000"');
+assert.equal(csvCell('Станок; большой'),'"Станок; большой"');
+assert.ok(financeCSV([['Статья','Сумма'],['Инструмент','1 000 ₽']]).startsWith('\ufeff"Статья";"Сумма"\r\n"Инструмент";1000'));
+const date='2026-01-01',expense=(kind,amount,extra={})=>C.validateExpense({...C.fresh(),date,kind,amount,...extra});
+const rows=[expense('contribution',50000,{partner:'Виктор'}),expense('contributionReturn',20000,{partner:'Виктор'}),expense('shared',10000,{category:'Инструмент'})];
+assert.deepEqual(cashChartData(C,{orders:[],expenses:rows},date,date),{received:50000,spent:30000,net:20000});
+assert.equal(fs.readFileSync(__dirname+'/web/core.js','utf8'),fs.readFileSync(__dirname+'/../app/src/main/assets/core.js','utf8'));
+assert.equal(fs.readFileSync(__dirname+'/web/app.js','utf8'),fs.readFileSync(__dirname+'/../app/src/main/assets/app.js','utf8'));
+const manifest=JSON.parse(fs.readFileSync(__dirname+'/web/manifest.webmanifest','utf8'));
+assert.equal(manifest.display,'standalone');assert.equal(manifest.scope,'/');
+assert.ok(fs.readFileSync(__dirname+'/web/sw.js','utf8').includes('"/core.js"'));
+console.log('PASS desktop: same financial core, actual contribution/return cash chart, Excel CSV formatting/formula safety, install manifest and offline files.');

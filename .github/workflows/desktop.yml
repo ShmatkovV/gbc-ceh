@@ -1,0 +1,35 @@
+name: Build Windows desktop
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "desktop/**"
+      - "app/src/main/assets/**"
+      - "test/**"
+      - ".github/workflows/desktop.yml"
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+          cache: false
+      - run: python3 desktop/build.py
+      - run: node test/core.test.cjs && node test/ui.test.cjs && node desktop/desktop.test.cjs && node --check desktop/web/sw.js
+      - run: go test ./...
+        working-directory: desktop
+      - name: Build portable Windows x64 launcher
+        working-directory: desktop
+        run: |
+          mkdir -p dist
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/GBC_CEH_Windows.exe .
+          cp START_HERE.txt dist/START_HERE.txt
+          file dist/GBC_CEH_Windows.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gbc-ceh-windows-x64
+          path: desktop/dist/
+          if-no-files-found: error
