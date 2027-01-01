@@ -47,7 +47,7 @@ function renderNav(){
 function render(){
  renderHeader();renderNav();
  if(state.mode==='loading'){ $('#main').innerHTML='<div class="login"><div class="brand-symbol">ГБЦ</div><h2>Загрузка приложения…</h2></div>';return; }
- if(state.mode==='cloud'&&!state.account){$('#main').innerHTML='<div class="login"><div class="brand-symbol">ГБЦ</div><h1>Вход в ГБЦ ЦЕХ</h1><p>Один аккаунт Google — единая база заказов на двух телефонах.</p><button class="btn primary" data-act="login">Войти через Google</button><p class="small">Без передачи пароля приложению.</p></div>';return;}
+ if(state.mode==='cloud'&&!state.account){$('#main').innerHTML='<div class="login"><div class="brand-symbol">ГБЦ</div><h1>Вход в ГБЦ ЦЕХ</h1><p>Один аккаунт Google — единая база заказов на телефоне и компьютере.</p><button class="btn primary" data-act="login">Войти через Google</button><p class="small">Без передачи пароля приложению.</p></div>';return;}
  if(state.page==='orderEdit'&&state.editor&&!state.editor.quickPending)applyWorkStatus(state.editor.value);
  const pages={orders:renderOrders,price:renderPrices,finance:renderFinance,financeReport:renderFinanceReport,settings:renderSettings,orderView:renderOrderView,orderEdit:renderOrderEditor,priceEdit:renderPriceEditor,expenseEdit:renderExpenseEditor,print:renderPrint,estimates:renderEstimates,estimateEdit:renderEstimateEditor,estimatePrint:renderEstimatePrint,clients:renderClients,clientView:renderClientView,clientEdit:renderClientEditor};
  $('#main').innerHTML=(pages[state.page]||renderOrders)();
@@ -519,7 +519,7 @@ function renderSettings(){
  const s=syncLabel();
  return heading('Настройки','Аккаунт, база и резервное копирование')+cloudNotice()+
  '<div class="vstack"><div class="card"><div class="card-title">Аккаунт и синхронизация</div><div class="sumrow"><span>Режим</span><b>'+h(state.mode==='local'?'Локальная проверка':s[0])+'</b></div>'+(state.account?'<div class="divider"></div><p><b>'+h(state.account.name||'Аккаунт Google')+'</b></p><p class="muted">'+h(state.account.email||'')+'</p><button class="btn secondary block" style="margin-top:12px" data-act="logout">Выйти</button>':'<p class="muted" style="margin-top:10px">Google Firebase подключается в Android-сборке после настройки проекта. Эта проверочная версия не синхронизирует данные.</p>')+'</div>'+
- '<div class="card"><div class="card-title">Резервная копия</div><p class="muted">Выгрузите сохранённые заказы, предварительные заказ-наряды, клиентов, прайс, расходы и локальные черновики в JSON. Храните файл в защищённом месте; в нём могут быть персональные данные.</p><button class="btn secondary block" data-act="backup" style="margin-top:13px">Сохранить резервную копию</button>'+(state.mode==='local'?'<button class="btn secondary block" data-act="restore-backup">Восстановить из JSON</button>':'')+'</div>'+
+ '<div class="card"><div class="card-title">Резервная копия</div><p class="muted">Выгрузите сохранённые заказы, предварительные заказ-наряды, клиентов, прайс, расходы и локальные черновики в JSON. Храните файл в защищённом месте; в нём могут быть персональные данные.</p><button class="btn secondary block" data-act="backup" style="margin-top:13px">Сохранить резервную копию</button>'+(state.mode==='local'?'<button class="btn secondary block" data-act="restore-backup">Восстановить из JSON</button>':bridge?.importCloudBackup?'<button class="btn secondary block" data-act="import-cloud-backup">Перенести локальную копию в пустое облако</button>':'')+'</div>'+
  '<div class="card"><div class="card-title">О приложении <span class="pill">v1.16 α</span></div><p>ГБЦ ЦЕХ · Симферополь</p><p class="muted" style="margin-top:6px">Схема базы v1. Данные заказов независимы от версий приложения.</p><p class="muted" style="margin-top:8px">Восстановление из JSON доступно для локальной версии.</p></div></div>';
 }
 function renderPrint(){
@@ -1096,6 +1096,7 @@ document.addEventListener('click',e=>{
  case 'share-menu':shareMenu(d.kind,d.id);break;
  case 'document-pdf':outputDocument(d.kind,d.id,d.target);break;
  case 'restore-backup':if(state.mode==='local'&&bridge?.importBackup)bridge.importBackup();else notify('Восстановление файла доступно в локальной Android-версии.');break;
+ case 'import-cloud-backup':if(state.mode==='cloud'&&state.account&&bridge?.importCloudBackup)bridge.importCloudBackup();break;
  case 'backup':backup();break;
  default:break;
  }
