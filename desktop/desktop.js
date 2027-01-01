@@ -132,6 +132,9 @@ function adapt(){
  for(const banner of main.querySelectorAll('.banner')){
    if(text(banner).startsWith('Локальная проверочная версия. Данные хранятся только'))banner.textContent='Локальная версия Windows. Облачная синхронизация пока не подключена. Сделайте резервную копию перед переносом данных; не ведите один учёт параллельно на двух устройствах.';
  }
+ for(const p of main.querySelectorAll('.card p')){
+   if(text(p).startsWith('Google Firebase подключается в Android-сборке'))p.textContent='Облачная синхронизация пока не подключена. Данные этого компьютера независимы от телефона.';
+ }
  addCashChart();addReportExport();addSettings();refreshInstall();
 }
 new MutationObserver(adapt).observe(main,{childList:true,subtree:true});
