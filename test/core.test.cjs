@@ -276,7 +276,7 @@ console.log('PASS: paid and issued only, dated profit, 50/50, personal withdrawa
  assert.equal(a.contributions,30000);assert.equal(a.loanPrincipal,8000);assert.equal(a.loanInterest,undefined);
  assert.equal(a.overhead,4000);assert.equal(a.profit,-4000);assert.equal(a.cashNet,18000);
  const l=C.partnerLedger([],rows,d3,d4);
- assert.deepEqual(l.accounts.map(a=>a.opening),[0,0]);assert.deepEqual(l.accounts.map(a=>a.shared),[6000,6000]);assert.deepEqual(l.accounts.map(a=>a.current),[-6000,-6000]);
+ assert.deepEqual(l.accounts.map(a=>a.opening),[0,0]);assert.deepEqual(l.accounts.map(a=>a.shared),[0,0]);assert.deepEqual(l.accounts.map(a=>a.current),[0,0]);
  assert.deepEqual(C.partnerContributionSummary(rows,d2,d2).accounts.map(a=>a.periodContributed),[20000,10000]);
  assert.deepEqual(C.partnerLedger([],rows,d2,d2).entries,[]);
  assert.equal(C.obligationSummary(rows,d2).paid,10000);
@@ -406,3 +406,45 @@ console.log('PASS: first-page cash totals, historical end vs today, equipment an
  assert.equal(num(report.summary.cashCurrent),90000);
 }
 console.log('PASS: refundable capital, no accrual, return cash/debt only, historical edits and cancellations, per-partner chronology and PDF.');
+
+// Nonnegative partner accounts: no carry-forward of an unfunded expense.
+{
+ const date='2025-01-01', earlier='2024-12-31', next='2025-01-02';
+ const expense=(id,kind,amount,day,more={})=>C.validateExpense({...C.fresh(id),kind,date:day,amount,...more});
+ const loan=expense('ozon','obligation',139500,'2024-11-01',{name:'Ozon'});
+ const contributions=[expense('c1','contribution',40000,earlier,{partner:'Тимур'}),expense('c2','contribution',65000,earlier,{partner:'Тимур'})];
+ const repay=expense('repay','shared',65000,date,{category:C.LOAN_CATEGORY,loanId:loan.id,createdAt:'2025-01-01T07:00:00Z'});
+ const operations=[loan,...contributions,repay];
+ const balances=(orders,expenses,from='',to='')=>C.partnerLedger(orders,expenses,from,to,next).accounts.map(a=>a.current);
+ assert.deepEqual(balances([],operations),[0,0]);
+ assert.equal(C.financialAnalysis([],operations).cashNet,40000);
+ assert.equal(C.obligationSummary(operations,next).remaining,74500);
+ assert.equal(C.partnerContributionSummary(operations,'','',next).remaining,105000);
+ const order=(id,day,at,amount=10000)=>({...C.issueOrder(C.validateOrder({...C.blankOrder(),id,number:1,client:'Клиент',acceptedDate:day,completedDate:day,status:'Готов',lines:[{...C.snapshotLine({name:'Работа',price:amount}),workDone:true}]}),amount,day),issuedAt:at,payments:[{date:day,amount,createdAt:at}]});
+ const earned=order('profit',date,'2025-01-01T08:00:00Z');
+ assert.deepEqual(balances([earned],operations),[5000,5000]);
+ // Same-day expenditure AFTER earnings, and later earnings after depletion.
+ const withdrawal=expense('withdraw','withdrawal',8000,date,{partner:'Виктор',createdAt:'2025-01-01T09:00:00Z'});
+ const equipment=expense('equipment','shared',4000,date,{category:'Оборудование',createdAt:'2025-01-01T10:00:00Z'});
+ const later=order('later',next,'2025-01-02T08:00:00Z');
+ const all=[...operations,withdrawal,equipment];
+ const ledger=C.partnerLedger([earned,later],all,date,date,next);
+ assert.deepEqual(ledger.accounts.map(a=>a.closing),[0,3000]);
+ assert.deepEqual(ledger.accounts.map(a=>a.withdrawn),[5000,0]);
+ assert.deepEqual(ledger.accounts.map(a=>a.shared),[0,2000]);
+ assert.deepEqual(ledger.accounts.map(a=>a.current),[5000,8000]);
+ assert.deepEqual(C.partnerLedger([earned,later],all,next,next,next).accounts.map(a=>a.opening),[0,3000]);
+ assert.deepEqual(balances([later,earned],all.slice().reverse()),[5000,8000]); // deterministic regardless of source order
+ assert.equal(C.financialAnalysis([earned,later],all).cashNet,48000);
+ const report=C.financeReportData([earned,later],all,date,date,'completed',next);
+ const row=(section,label)=>report.sections.find(s=>s.title===section).rows.find(r=>r[0]===label).slice(1).map(v=>Number(v.replace(/[^\d.,-]/g,'').replace(',','.')));
+ assert.deepEqual(row('Накопительные счета партнёров','Остаток на конец периода'),[0,3000]);
+ assert.deepEqual(row('Общие списания по статьям','Списано со счёта Виктора'),[0]);
+ assert.deepEqual(row('Общие списания по статьям','Списано со счёта Тимура'),[2000]);
+ // Legacy dates without times: old debit precedes historical profit on the same day.
+ assert.deepEqual(balances([{...earned,issuedAt:undefined,payments:[{date,amount:10000}]}],operations),[5000,5000]);
+ // A loss may exhaust existing balances but never creates a negative balance.
+ const loss={...earned,costs:[{date,amount:15000}]};
+ assert.deepEqual(balances([loss,later],operations),[5000,5000]);
+}
+console.log('PASS: nonnegative partner balances, no negative carry, actual cash and debt unchanged, same-day ordering, capped deductions, report reconciliation.');

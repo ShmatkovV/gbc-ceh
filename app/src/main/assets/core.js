@@ -99,6 +99,7 @@ function validateOrder(o){
  next.completedDate=isDone(next)?String(next.completedDate||''):'';
  if(next.completedDate&&!inPeriod(next.completedDate,next.acceptedDate,localDay()))throw Error('Дата выполнения должна быть от даты приёмки до сегодняшнего дня');
  next.issuedDate=next.status==='Выдан'?String(next.issuedDate||''):'';
+ if(next.status!=='Выдан')delete next.issuedAt;
  if(next.issuedDate&&!inPeriod(next.issuedDate,next.acceptedDate,localDay()))throw Error('Неверная дата выдачи');
  if(next.lines.length>500)throw Error('В заказе не более 500 строк');
  if(next.lines.some(l=>l.quantity===0))throw new Error('Количество работ должно быть больше нуля');
@@ -120,8 +121,9 @@ function issueOrder(o,amount,date=localDay()){
  if(o.status!=='Готов')throw Error('Выдать можно только готовый заказ');
  const sum=integer(amount,'Оплата клиента');
  if(!inPeriod(date,o.acceptedDate,localDay()))throw Error('Неверная дата оплаты / выдачи');
- const next={...o,status:'Выдан',issuedDate:date,payments:(o.payments||[]).map(p=>({...p}))};
- if(sum>0)next.payments.push({id:uid(),date,amount:sum,note:'Оплата при выдаче'});
+ const issuedAt=timestamp();
+ const next={...o,status:'Выдан',issuedDate:date,issuedAt,payments:(o.payments||[]).map(p=>({...p}))};
+ if(sum>0)next.payments.push({id:uid(),date,createdAt:issuedAt,amount:sum,note:'Оплата при выдаче'});
  return validateOrder(next);
 }
 function orderMoney(o){
@@ -311,7 +313,19 @@ function partnerLedger(orders,expenses,from='',to='',today=localDay()){
    if(m.profit===null){pending.unpriced++;continue;}
    const estimated=!inPeriod(o.issuedDate,'',today);
    if(estimated)pending.legacy++;
-   entries.push({type:'profit',id:o.id,date,amount:m.profit,vik:m.profit/2,tim:m.profit/2,estimated,number:o.number,client:o.client});
+   // The accounting day is independent of when a historical record was entered.
+   // Preserve the actual recording order within that day where possible.
+   const times=[];
+   if(o.issuedDate===date&&Number.isFinite(Date.parse(o.issuedAt)))times.push(Date.parse(o.issuedAt));
+   if(payDate===date){
+     let paid=0;
+     const rows=(o.payments||[]).filter(p=>inPeriod(p.date,'',date)).slice().sort((a,b)=>a.date.localeCompare(b.date)||(Date.parse(a.createdAt)||0)-(Date.parse(b.createdAt)||0));
+     for(const p of rows){
+       paid+=integer(p.amount);
+       if(paid>=orderTotal(o)){if(Number.isFinite(Date.parse(p.createdAt)))times.push(Date.parse(p.createdAt));break;}
+     }
+   }
+   entries.push({type:'profit',id:o.id,date,at:times.length?Math.max(...times):null,amount:m.profit,vik:m.profit/2,tim:m.profit/2,estimated,number:o.number,client:o.client});
  }
  for(const e of expenses){
    if(e.active===false||!inPeriod(e.date,'',today))continue;
@@ -320,15 +334,29 @@ function partnerLedger(orders,expenses,from='',to='',today=localDay()){
    if(kind==='withdrawal'){
      if(!PARTNERS.includes(e.partner)){pending.undated++;continue;}
      const delta=-amount;
-     entries.push({type:kind,id:e.id,date:e.date,amount,partner:e.partner,name:e.name,vik:e.partner==='Виктор'?delta:0,tim:e.partner==='Тимур'?delta:0});
-   }else entries.push({type:'shared',id:e.id,date:e.date,amount,category:expenseCategory(e.category),name:e.name,loanId:e.loanId,principal:isLoanPayment(e)?loanPrincipal(e):null,vik:-amount/2,tim:-amount/2});
+     entries.push({type:kind,id:e.id,date:e.date,at:Number.isFinite(Date.parse(e.createdAt))?Date.parse(e.createdAt):null,amount,partner:e.partner,name:e.name,vik:e.partner==='Виктор'?delta:0,tim:e.partner==='Тимур'?delta:0});
+   }else entries.push({type:'shared',id:e.id,date:e.date,at:Number.isFinite(Date.parse(e.createdAt))?Date.parse(e.createdAt):null,amount,category:expenseCategory(e.category),name:e.name,loanId:e.loanId,principal:isLoanPayment(e)?loanPrincipal(e):null,vik:-amount/2,tim:-amount/2});
  }
- const selected=entries.filter(e=>inPeriod(e.date,from,to)).sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id));
+ // Apply each transaction to the running balance, with no negative carry.
+ // For legacy date-only records, apply unknown-time deductions before all
+ // timestamped entries and unknown-time credits after them. Use stable IDs
+ // to break ties. Never subtract more than is already on an account.
+ const sortTime=e=>e.at===null?(e.vik<0||e.tim<0?-Infinity:Infinity):e.at;
+ entries.sort((a,b)=>a.date.localeCompare(b.date)||(sortTime(a)-sortTime(b))||a.id.localeCompare(b.id));
+ const running={vik:0,tim:0};
+ for(const e of entries){
+   for(const key of ['vik','tim']){
+     e[key+'Requested']=e[key];
+     e[key]=Math.max(-running[key],e[key])||0;
+     running[key]+=e[key];
+   }
+ }
+ const selected=entries.filter(e=>inPeriod(e.date,from,to)).reverse();
  const before=from?entries.filter(e=>e.date<from):[];
  const sums=(list,key)=>list.reduce((s,e)=>s+e[key],0);
  const byPartner=(name,key)=>{
    const opening=sums(before,key),delta=sums(selected,key);
-   return {name,current:sums(entries,key),opening,credits:sums(selected.filter(e=>e.type==='profit'),key),shared:-sums(selected.filter(e=>e.type==='shared'),key),withdrawn:-sums(selected.filter(e=>e.type==='withdrawal'),key),closing:opening+delta};
+   return {name,current:sums(entries,key),opening,credits:sums(selected.filter(e=>e.type==='profit'),key),shared:-sums(selected.filter(e=>e.type==='shared'),key)||0,withdrawn:-sums(selected.filter(e=>e.type==='withdrawal'),key)||0,closing:opening+delta};
  };
  const shared=selected.filter(e=>e.type==='shared');
  const categories=[...EXPENSE_CATEGORIES,...LEGACY_EXPENSE_CATEGORIES].map(category=>({category,amount:sums(shared.filter(e=>e.category===category),'amount')})).filter(e=>e.amount>0);
@@ -381,10 +409,10 @@ function financeReportData(orders,expenses,from='',to='',basis='completed',today
    ['Остаток на начало',...accounts.map(a=>fmtMoney(a.opening))],['Начислено по оплаченным и выданным заказам',...accounts.map(a=>fmtMoney(a.credits))],
    ['Общие списания (вкл. кредиты)',...accounts.map(a=>fmtMoney(-a.shared))],
    ['Личные выдачи',...accounts.map(a=>fmtMoney(-a.withdrawn))],['Остаток на конец периода',...accounts.map(a=>fmtMoney(a.closing))],['Текущий остаток на дату отчёта',...accounts.map(a=>fmtMoney(a.current))]
- ],'Общие расходы и платежи по кредитам разделены 50/50. Личные выдачи уменьшают счёт получателя. Взносы и возвраты учитываются только в кассе и долгах по взносам.',[0.52,0.24,0.24]);
+ ],'Общие расходы и платежи по кредитам распределяются 50/50 в пределах остатка. Личные выдачи уменьшают счёт получателя. Счета не уходят в минус; превышение остатка не переносится. Взносы и возвраты учитываются только в кассе и долгах по взносам.',[0.52,0.24,0.24]);
  table('Общие списания по статьям',two,[
-   ...(ledger.categories.length?ledger.categories.map(e=>money(e.category,e.amount)):[['Нет списаний за период','0 ₽']]),money('Общие списания всего',ledger.sharedTotal),money('Списано с каждого партнёра',ledger.sharedTotal/2)
- ],'Включены полные платежи по кредитам; они отдельно исключены из расходов при расчёте прибыли.');
+   ...(ledger.categories.length?ledger.categories.map(e=>money(e.category,e.amount)):[['Нет списаний за период','0 ₽']]),money('Общие списания всего',ledger.sharedTotal),money('Списано со счёта Виктора',accounts[0].shared),money('Списано со счёта Тимура',accounts[1].shared)
+ ],'Полные суммы операций в кассе, включая кредиты. С накопительных счетов списывается только доступный остаток; погашение кредитов не является расходом при расчёте прибыли.');
  const depositAccounts=deposits.accounts;
  table('Возвратные взносы партнёров',['Показатель',...depositAccounts.map(a=>a.name)],[
    ['Долг по взносам на начало',...depositAccounts.map(a=>fmtMoney(a.opening))],

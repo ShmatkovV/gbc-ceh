@@ -381,17 +381,17 @@ a.click('new-loan-payment',{id:loanId});assert.equal(a.getField('loanId'),loanId
 assert.doesNotMatch(a.rendered(),/name="principal"|[Пп]роцент/);
 a.set('amount','91000');a.click('save-expense');assert.equal(local().expenses.length,3);
 a.set('amount','6000');a.click('save-expense');assert.equal(local().expenses[3].loanId,loanId);assert.equal(local().expenses[3].principal,6000);
-assert.deepEqual(accountValues(),[-3000,-3000]);assert.match(a.rendered(),/Остаток долга<\/span><strong class="money">84[\s\u00a0]000 ₽/);
+assert.deepEqual(accountValues(),[0,0]);assert.match(a.rendered(),/Остаток долга<\/span><strong class="money">84[\s\u00a0]000 ₽/);
 assert.match(a.rendered(),/Учтённый остаток сейчас<\/span><strong class="money">24[\s\u00a0]000 ₽/);
 assert.match(a.rendered(),/Возвратные взносы партнёров/);assert.match(a.rendered(),/Погашен основной долг/);
-a.click('new-expense');a.set('category','Зарплата');a.set('amount','4000');a.click('save-expense');assert.deepEqual(accountValues(),[-5000,-5000]);
+a.click('new-expense');a.set('category','Зарплата');a.set('amount','4000');a.click('save-expense');assert.deepEqual(accountValues(),[0,0]);
 a.click('open-expense',{id:loanId});a.set('amount','11000');a.click('save-expense');assert.equal(local().expenses[2].amount,100000);
 a.click('nav',{page:'finance'});assert.match(a.rendered(),/84[\s\u00a0]000 ₽/);
 const backupV112=JSON.stringify({...local(),mode:'local',expenses:local().expenses.map(e=>e.loanId?{...e,principal:5000}:e)});storage.delete('gbc.ceh.preview.v1');a=env(false);
 a.event({type:'backupImport',payload:backupV112});a.click('nav',{page:'finance'});a.click('finance-view',{view:'cash'});
-assert.deepEqual(accountValues(),[-5000,-5000]);assert.match(a.rendered(),/Остаток долга<\/span><strong class="money">84[\s\u00a0]000 ₽/);
+assert.deepEqual(accountValues(),[0,0]);assert.match(a.rendered(),/Остаток долга<\/span><strong class="money">84[\s\u00a0]000 ₽/);
 a.click('new-expense');a.changeId('expense-category','Погашение кредита');assert.match(a.rendered(),/name="loanId"/);a.set('loanId',loanId);a.set('amount','1000');a.click('save-expense');
-assert.deepEqual(accountValues(),[-5500,-5500]);assert.match(a.rendered(),/Остаток долга<\/span><strong class="money">83[\s\u00a0]000 ₽/);
+assert.deepEqual(accountValues(),[0,0]);assert.match(a.rendered(),/Остаток долга<\/span><strong class="money">83[\s\u00a0]000 ₽/);
 console.log('PASS: category changes, contributions by partner, credit opening, repayment validation, debt and cash, payroll, backup restore, repayment via dropdown.');
 
 // Finance preview on both tabs; save/share sends the same frozen report snapshot to Android, not customer PDF.

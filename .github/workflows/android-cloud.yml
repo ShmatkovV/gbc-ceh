@@ -58,13 +58,13 @@ jobs:
           trap 'rm -f "$keyfile"' EXIT
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keyfile"
           mkdir -p dist
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$keyfile" --ks-type PKCS12 --ks-key-alias gbc-cloud --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD --out dist/GBC_CEH_Cloud_1.17.apk app/build/outputs/apk/release/app-release-unsigned.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs dist/GBC_CEH_Cloud_1.17.apk | tee /tmp/gbc-signature-check.txt
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$keyfile" --ks-type PKCS12 --ks-key-alias gbc-cloud --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD --out dist/GBC_CEH_Cloud_1.18.apk app/build/outputs/apk/release/app-release-unsigned.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs dist/GBC_CEH_Cloud_1.18.apk | tee /tmp/gbc-signature-check.txt
           grep -i 'SHA-1 digest: 7b9117296cb80b64fa09f2863f5334fef7008156' /tmp/gbc-signature-check.txt
       - uses: actions/upload-artifact@v4
         if: env.GBC_CONFIGURED == 'true'
         with:
           name: gbc-ceh-cloud-release
-          path: dist/GBC_CEH_Cloud_1.17.apk
+          path: dist/GBC_CEH_Cloud_1.18.apk
           if-no-files-found: error
           retention-days: 7
