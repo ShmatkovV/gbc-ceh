@@ -46,6 +46,9 @@ import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.ListenerRegistration;
 import com.google.firebase.firestore.MetadataChanges;
+import com.google.firebase.firestore.Source;
+import com.google.firebase.firestore.FirebaseFirestoreSettings;
+import com.google.firebase.firestore.Transaction;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -79,12 +82,14 @@ public final class MainActivity extends Activity {
     private boolean pdfBusy;
     private boolean signInBusy;
     private int writesInFlight;
+    private long accountGeneration;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         if (BuildConfig.FIREBASE_CONFIGURED && FirebaseApp.initializeApp(this) != null) {
             auth = FirebaseAuth.getInstance();
             db = FirebaseFirestore.getInstance();
+            db.setFirestoreSettings(new FirebaseFirestoreSettings.Builder().setPersistenceEnabled(false).build());
         }
         // Match the FUND app: keep the WebView viewport clear of Android system bars and keyboard.
         android.widget.FrameLayout root = new android.widget.FrameLayout(this);
@@ -149,17 +154,31 @@ public final class MainActivity extends Activity {
     private void syncAccount() {
         for (ListenerRegistration r : listeners) r.remove();
         listeners.clear(); currentUid = null;
+        final long generation=++accountGeneration;
         FirebaseUser user = auth == null ? null : auth.getCurrentUser();
         if (auth == null || db == null) {
-            emit(json("type","mode","configured",false));
+            // This release must never silently open an independent local database.
+            emit(json("type","account","signedIn",false)); error("Облачная конфигурация недоступна.");
             return;
         }
         if (user == null) {
             emit(json("type","account","signedIn",false)); return;
         }
-        currentUid = user.getUid();
-        final String uid = currentUid;
-        emit(json("type","account","signedIn",true,"uid",uid,"email",user.getEmail(),"name",user.getDisplayName()));
+        final String uid = user.getUid();
+        // Confirm the server authorizes this account before exposing any records.
+        db.collection("users").document(uid).collection("meta").document("writeRevision")
+          .get(Source.SERVER).addOnSuccessListener(verified -> {
+            if(generation!=accountGeneration||auth.getCurrentUser()==null||!uid.equals(auth.getCurrentUser().getUid()))return;
+            currentUid=uid;
+            emit(json("type","account","signedIn",true,"uid",uid,"email",user.getEmail(),"name",user.getDisplayName()));
+            listen(uid);
+          }).addOnFailureListener(err -> {
+            if(generation!=accountGeneration)return;
+            auth.signOut(); error("Доступ к облаку не подтверждён. Проверьте интернет и выберите разрешённый аккаунт.");
+          });
+    }
+
+    private void listen(String uid) {
         for (String collection : COLLECTIONS) {
             ListenerRegistration registration = db.collection("users").document(uid).collection(collection)
                 .addSnapshotListener(MetadataChanges.INCLUDE, (snap, err) -> {
@@ -239,89 +258,122 @@ public final class MainActivity extends Activity {
         emit(json("type","writeError","collection",col,"id",id,
             "message","Запись не подтверждена сервером. Черновик сохранён. Проверьте подключение, права или конфликт версий."));
     }
+    private DocumentReference epochRef(String uid){
+        return db.collection("users").document(uid).collection("meta").document("writeRevision");
+    }
+    private long epochValue(DocumentSnapshot snap){
+        Long last=snap.getLong("last");
+        if(!snap.exists())return 0;
+        if(last==null||last<0)throw new IllegalStateException("Неверная версия базы");
+        return last;
+    }
+    private void bump(Transaction tx,DocumentReference ref,long last){
+        tx.set(ref,java.util.Collections.singletonMap("last",last+1));
+    }
     private void save(String name,String id,String payload,boolean createOrder,String newClientPayload) {
+        if(!"expenses".equals(name)){commitRecord(name,id,payload,createOrder,newClientPayload,null);return;}
+        // Validate the full financial history against a fresh server snapshot bracketed by the
+        // epoch. The shared core performs exactly the same validation as the hosted web version.
+        try{
+            validateId(id);
+            final String uid=currentUid;
+            if(uid==null)throw new IllegalStateException();
+            final DocumentReference ref=epochRef(uid);
+            final CollectionReference expenses=collection("expenses");
+            writesInFlight++;
+            emit(json("type","writePending","collection",name,"id",id));
+            ref.get(Source.SERVER).addOnSuccessListener(before->{
+                final long captured;
+                try{captured=epochValue(before);}catch(Exception e){writeFailure(name,id,e);return;}
+                expenses.get(Source.SERVER).addOnSuccessListener(rows->{
+                    if(!uid.equals(currentUid)||web==null){writeFailure(name,id,new IllegalStateException());return;}
+                    JSONArray items=new JSONArray();
+                    for(DocumentSnapshot row:rows.getDocuments())items.put(new JSONObject(row.getData()));
+                    String script="window.GBCNativeFinance.validate("+JSONObject.quote(items.toString())+","+JSONObject.quote(payload)+")";
+                    web.evaluateJavascript(script,answer->{
+                        writesInFlight=Math.max(0,writesInFlight-1);
+                        if(!uid.equals(currentUid))return;
+                        if(!"true".equals(answer)){emit(json("type","writeError","collection",name,"id",id,"message","Операция нарушает историю кредитов или взносов. Проверьте сумму, дату и задолженность."));return;}
+                        commitRecord(name,id,payload,false,"",captured);
+                    });
+                }).addOnFailureListener(err->writeFailure(name,id,err));
+            }).addOnFailureListener(err->writeFailure(name,id,err));
+        }catch(Exception e){emit(json("type","writeError","collection",name,"id",id,"message","Не удалось подготовить финансовую запись. Черновик сохранён."));}
+    }
+
+    private void commitRecord(String name,String id,String payload,boolean createOrder,String newClientPayload,Long capturedEpoch) {
         boolean started=false;
-        try {
-            validateId(id);JSONObject obj=new JSONObject(payload);
-            if(!id.equals(obj.getString("id")))throw new IllegalArgumentException("Несовпадение ID");
-            final boolean record="orders".equals(name)||"estimates".equals(name);
-            if(createOrder&&!record)throw new IllegalArgumentException("Некорректный запрос");
+        try{
+            validateId(id);
+            final JSONObject obj=new JSONObject(payload);
+            if(!id.equals(obj.getString("id")))throw new IllegalArgumentException();
+            final boolean numbered="orders".equals(name)||"estimates".equals(name);
+            if(createOrder&&!numbered||"expenses".equals(name)&&capturedEpoch==null)throw new IllegalArgumentException();
             final JSONObject clientObject=newClientPayload==null||newClientPayload.isEmpty()?null:new JSONObject(newClientPayload);
             if(clientObject!=null){
-                if(!record)throw new IllegalArgumentException("Клиент допустим только для заказа");
                 String cid=clientObject.getString("id");validateId(cid);
-                if(!cid.equals(obj.getString("clientId")))throw new IllegalArgumentException("Несовпадение ID клиента");
+                if(!numbered||!cid.equals(obj.getString("clientId"))||clientObject.getInt("revision")!=1||clientObject.getInt("schemaVersion")!=1)throw new IllegalArgumentException();
             }
             final Map<String,Object> item=toMap(obj);
             final Map<String,Object> clientItem=clientObject==null?null:toMap(clientObject);
-            final DocumentReference doc=collection(name).document(id);
-            final DocumentReference clientDoc=clientObject==null?null:collection("clients").document(clientObject.getString("id"));
             final String uid=currentUid;
+            final DocumentReference doc=collection(name).document(id);
+            final DocumentReference revisionRef=epochRef(uid);
+            final DocumentReference clientDoc=clientObject==null?null:collection("clients").document(clientObject.getString("id"));
             final DocumentReference counter=createOrder?db.collection("users").document(uid).collection("meta").document("estimates".equals(name)?"estimateCounter":"orderCounter"):null;
             writesInFlight++;started=true;
             emit(json("type","writePending","collection",name,"id",id));
-            if (createOrder||clientDoc!=null) {
-                // All reads occur before the transaction's writes. Client creation, linking, and number
-                // allocation are atomic; the same ids allow a safe retry after lost acknowledgement.
-                db.runTransaction(tx -> {
-                    DocumentSnapshot existing=tx.get(doc);
-                    if(createOrder&&existing.exists()){
-                        if(!java.util.Objects.equals(existing.getString("clientId"),obj.optString("clientId",null)))throw new IllegalStateException("Другая запись");
-                        return existing.getLong("number");
-                    }
-                    if(!createOrder){
-                        if(!existing.exists())throw new IllegalStateException("Заказ не найден");
-                        Long prior=existing.getLong("revision");
-                        long requested=obj.optLong("revision",0);
-                        // If this exact revision already committed, the retry is idempotent.
-                        if(prior!=null&&prior==requested&&java.util.Objects.equals(existing.getString("updatedAt"),obj.optString("updatedAt")))return existing.getLong("number");
-                        if(prior==null||prior+1!=requested)throw new IllegalStateException("Версия изменилась");
-                    }
-                    DocumentSnapshot existingClient=clientDoc==null?null:tx.get(clientDoc);
-                    if(existingClient!=null&&existingClient.exists()&&!java.util.Objects.equals(existingClient.getString("createdAt"),clientObject.optString("createdAt")))throw new IllegalStateException("Конфликт карточки клиента");
-                    DocumentSnapshot meta=counter==null?null:tx.get(counter);
-                    Map<String,Object> nextDoc=new HashMap<>(item);
-                    Long next;
-                    if(createOrder){
-                        Long last=meta.getLong("last");next=last==null?1:last+1;
-                        nextDoc.put("number",next);
-                    }else next=existing.getLong("number");
-                    if(existingClient!=null&&!existingClient.exists())tx.set(clientDoc,clientItem);
-                    if(counter!=null)tx.set(counter,java.util.Collections.singletonMap("last",next));
-                    tx.set(doc,nextDoc);
-                    return next;
-                }).addOnSuccessListener(number -> {
-                    writesInFlight=Math.max(0,writesInFlight-1);
-                    if(uid.equals(currentUid))emit(json("type","writeOk","collection",name,"id",id,"number",number));
-                }).addOnFailureListener(err -> writeFailure(name,id,err));
-            } else {
-                // Revision checked by Firestore security rules. Offline writes queue, not silent last-write-wins.
-                doc.set(item).addOnSuccessListener(v -> {
-                    writesInFlight=Math.max(0,writesInFlight-1);
-                    if(uid.equals(currentUid))emit(json("type","writeOk","collection",name,"id",id));
-                }).addOnFailureListener(err -> writeFailure(name,id,err));
-            }
-        } catch(Exception e) {
-            if(started)writeFailure(name,id,e);
+            db.runTransaction(tx->{
+                long epoch=epochValue(tx.get(revisionRef));
+                DocumentSnapshot existing=tx.get(doc);
+                Long prev=existing.exists()?existing.getLong("revision"):null;
+                long requested=obj.optLong("revision",0);
+                if(existing.exists()&&prev!=null&&prev==requested&&java.util.Objects.equals(existing.getString("updatedAt"),obj.optString("updatedAt")))return existing.getLong("number");
+                if(capturedEpoch!=null&&epoch!=capturedEpoch)throw new IllegalStateException("Финансы изменились");
+                if(existing.exists()){
+                    if(createOrder||prev==null||prev+1!=requested||!java.util.Objects.equals(existing.getString("createdAt"),obj.optString("createdAt"))||existing.getLong("schemaVersion")!=obj.optLong("schemaVersion"))throw new IllegalStateException("Версия изменилась");
+                    if(numbered&&!java.util.Objects.equals(existing.getLong("number"),obj.optLong("number")))throw new IllegalStateException("Нельзя менять номер");
+                }else if(requested!=1||obj.optInt("schemaVersion")!=1||(numbered&&!createOrder))throw new IllegalStateException("Некорректная запись");
+                DocumentSnapshot existingClient=clientDoc==null?null:tx.get(clientDoc);
+                if(existingClient!=null&&existingClient.exists()&&!java.util.Objects.equals(existingClient.getString("createdAt"),clientObject.optString("createdAt")))throw new IllegalStateException("Конфликт карточки клиента");
+                DocumentSnapshot meta=counter==null?null:tx.get(counter);
+                Map<String,Object> nextDoc=new HashMap<>(item);
+                Long next=numbered&&existing.exists()?existing.getLong("number"):null;
+                if(createOrder){next=epochValue(meta)+1;nextDoc.put("number",next);}
+                if(existingClient!=null&&!existingClient.exists())tx.set(clientDoc,clientItem);
+                if(counter!=null)tx.set(counter,java.util.Collections.singletonMap("last",next));
+                tx.set(doc,nextDoc);bump(tx,revisionRef,epoch);
+                return next;
+            }).addOnSuccessListener(number->{
+                writesInFlight=Math.max(0,writesInFlight-1);
+                if(uid.equals(currentUid))emit(json("type","writeOk","collection",name,"id",id,"number",number));
+            }).addOnFailureListener(err->writeFailure(name,id,err));
+        }catch(Exception ex){
+            if(started)writeFailure(name,id,ex);
             else emit(json("type","writeError","collection",name,"id",id,"message","Запись не сохранена: проверьте данные и подключение."));
         }
     }
 
-    private void seedPrices(String payload) {
-        try {
+    private void seedPrices(String payload){
+        try{
             JSONArray a=new JSONArray(payload);if(a.length()>100)throw new IllegalArgumentException();
+            final String uid=currentUid;
             CollectionReference ref=collection("priceItems");
             List<DocumentReference> docs=new ArrayList<>();List<Map<String,Object>> values=new ArrayList<>();
-            for(int i=0;i<a.length();i++){JSONObject o=a.getJSONObject(i);String id=o.getString("id");validateId(id);docs.add(ref.document(id));values.add(toMap(o));}
+            for(int i=0;i<a.length();i++){JSONObject o=a.getJSONObject(i);String id=o.getString("id");validateId(id);if(o.optInt("revision")!=1||o.optInt("schemaVersion")!=1)throw new IllegalArgumentException();docs.add(ref.document(id));values.add(toMap(o));}
             writesInFlight++;
-            db.runTransaction(tx -> {
-                List<Boolean> present=new ArrayList<>();
-                for(DocumentReference d:docs)present.add(tx.get(d).exists());
-                for(int i=0;i<docs.size();i++)if(!present.get(i))tx.set(docs.get(i),values.get(i));
-                return null;
-            }).addOnSuccessListener(v->{writesInFlight=Math.max(0,writesInFlight-1);emit(json("type","seedOk"));})
-              .addOnFailureListener(e->{writesInFlight=Math.max(0,writesInFlight-1);error("Не удалось загрузить стартовый прайс: проверьте интернет и правила базы.");});
+            seedNext(uid,docs,values,0);
         }catch(Exception e){error("Не удалось подготовить стартовый прайс.");}
+    }
+    private void seedNext(String uid,List<DocumentReference> docs,List<Map<String,Object>> values,int index){
+        if(!uid.equals(currentUid)||index==docs.size()){writesInFlight=Math.max(0,writesInFlight-1);if(uid.equals(currentUid))emit(json("type","seedOk"));return;}
+        DocumentReference rev=epochRef(uid),doc=docs.get(index);
+        db.runTransaction(tx->{
+            long last=epochValue(tx.get(rev));
+            if(tx.get(doc).exists())return null;
+            tx.set(doc,values.get(index));bump(tx,rev,last);return null;
+        }).addOnSuccessListener(v->seedNext(uid,docs,values,index+1))
+          .addOnFailureListener(e->{writesInFlight=Math.max(0,writesInFlight-1);error("Не удалось загрузить весь прайс. Повторите после синхронизации: существующие позиции не будут заменены.");});
     }
 
     // Both writes and the work-order counter are committed in one Firestore transaction.
@@ -336,7 +388,9 @@ public final class MainActivity extends Activity {
             DocumentReference order=collection("orders").document(id);
             DocumentReference counter=db.collection("users").document(uid).collection("meta").document("orderCounter");
             writesInFlight++;started=true;
+            DocumentReference revisionRef=epochRef(uid);
             db.runTransaction(tx->{
+                long epoch=epochValue(tx.get(revisionRef));
                 DocumentSnapshot prior=tx.get(estimate);
                 DocumentSnapshot existing=tx.get(order);
                 if(!prior.exists())throw new IllegalStateException("Нет сметы");
@@ -357,7 +411,7 @@ public final class MainActivity extends Activity {
                 Map<String,Object> changes=new HashMap<>();changes.put("convertedOrderId",id);
                 changes.put("revision",revision+1);changes.put("updatedAt",supplied.optString("updatedAt"));
                 tx.set(counter,java.util.Collections.singletonMap("last",next));
-                tx.set(order,item);tx.update(estimate,changes);
+                tx.set(order,item);tx.update(estimate,changes);bump(tx,revisionRef,epoch);
                 return next;
             }).addOnSuccessListener(number->{
                 writesInFlight=Math.max(0,writesInFlight-1);
