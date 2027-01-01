@@ -242,3 +242,15 @@ nav button.active{background:#111111;color:#ffffff}
 .report-investment{margin-top:13px}
 .report-investment tbody tr:last-child{background:#f1f1f1}
 @media print{.report-summary{break-inside:avoid}.report-cash-hero{print-color-adjust:exact;-webkit-print-color-adjust:exact;background:#171717!important;color:#fff!important}.report-cash-hero>strong{font-size:26pt}}
+.finance-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}
+.finance-tabs .chip{padding:7px 4px;font-size:13px}
+.operation-shortcuts{display:flex;flex-wrap:wrap;gap:8px}
+.operation-shortcuts .btn{flex:1 1 95px}
+.operation-count{padding:11px 15px;border-bottom:1px solid var(--line)}
+.operation-row{display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)}
+.operation-row:last-child{border-bottom:0}
+.operation-description{min-width:0;overflow-wrap:anywhere}
+.operation-description p{margin:3px 0 0}
+.operation-actions{display:flex;flex-direction:column;align-items:flex-end;gap:6px;max-width:48%}
+.operation-actions strong{overflow-wrap:anywhere;text-align:right}
+.operation-void .operation-description,.operation-void .operation-actions strong{opacity:.55}

@@ -3,10 +3,11 @@
 const ESTIMATE_STATUSES=['Черновик','На согласовании','Согласован'];
 const PARTNERS=['Виктор','Тимур'];
 const LOAN_CATEGORY='Погашение кредита';
+const CONTRIBUTION_RETURN_CATEGORY='Возврат взноса партнёру';
 const EXPENSE_CATEGORIES=['Оборудование','Инструмент','Расходные материалы','Зарплата','Коммунальные услуги','Транспорт и доставка','Ремонт и обслуживание',LOAN_CATEGORY,'Прочее'];
 const LEGACY_EXPENSE_CATEGORIES=['Аренда','Налоги и сборы'];
 const DIRECT_COST_CATEGORIES=['Материалы','Сторонние работы','Расходные материалы','Транспорт и доставка','Прочее'];
-const expenseKind=e=>['withdrawal','contribution','obligation'].includes(e.kind)?e.kind:'shared';
+const expenseKind=e=>['withdrawal','contribution','contributionReturn','obligation'].includes(e.kind)?e.kind:'shared';
 const expenseCategory=(value,categories=EXPENSE_CATEGORIES)=>(categories.includes(value)||(categories===EXPENSE_CATEGORIES&&LEGACY_EXPENSE_CATEGORIES.includes(value)))?value:'Прочее';
 const isLoanPayment=e=>expenseKind(e)==='shared'&&e.category===LOAN_CATEGORY;
 const loanPrincipal=e=>isLoanPayment(e)?integer(e.amount,'Сумма платежа'):0;
@@ -193,16 +194,17 @@ function report(orders,expenses,from='',to=''){
  const overhead=shared.reduce((s,e)=>s+integer(e.amount),0)-principal;
  const withdrawals=activeExpenses.filter(e=>expenseKind(e)==='withdrawal').reduce((s,e)=>s+integer(e.amount),0);
  const contributions=activeExpenses.filter(e=>expenseKind(e)==='contribution').reduce((s,e)=>s+integer(e.amount),0);
+ const contributionReturns=activeExpenses.filter(e=>expenseKind(e)==='contributionReturn').reduce((s,e)=>s+integer(e.amount),0);
  const receivables=noncancel.reduce((s,o)=>s+Math.max(0,balance(o)),0);
- return {invoiced,receipts,orderCosts,overhead,withdrawals,contributions,loanPrincipal:principal,netCash:receipts+contributions-orderCosts-overhead-principal-withdrawals,receivables,orders:noncancel.filter(o=>matchDate(o.acceptedDate)).length};
+ return {invoiced,receipts,orderCosts,overhead,withdrawals,contributions,contributionReturns,loanPrincipal:principal,netCash:receipts+contributions-orderCosts-overhead-principal-withdrawals-contributionReturns,receivables,orders:noncancel.filter(o=>matchDate(o.acceptedDate)).length};
 }
 
 /** Opening obligations are records of existing debt, not current cash receipts. */
 function validateExpense(e){
- const kind=expenseKind(e),amount=integer(e.amount,'Сумма'),personal=['withdrawal','contribution'].includes(kind),active=e.active!==false;
+ const kind=expenseKind(e),amount=integer(e.amount,'Сумма'),personal=['withdrawal','contribution','contributionReturn'].includes(kind),active=e.active!==false;
  if(!validDate(e.date))throw Error('Укажите корректную дату');
  if(personal&&(!PARTNERS.includes(e.partner)||amount<=0))throw Error('Выберите партнёра и укажите сумму больше нуля');
- const v={...e,kind,category:kind==='shared'?expenseCategory(e.category):kind==='withdrawal'?'Личная выдача':kind==='contribution'?'Взнос партнёра':'Кредит / заём',
+ const v={...e,kind,category:kind==='shared'?expenseCategory(e.category):kind==='withdrawal'?'Личная выдача':kind==='contribution'?'Взнос партнёра':kind==='contributionReturn'?CONTRIBUTION_RETURN_CATEGORY:'Кредит / заём',
    partner:personal?e.partner:null,amount,active};
  delete v.loanId;delete v.principal;delete v.priorPaid;
  if(kind==='obligation'){
@@ -211,7 +213,7 @@ function validateExpense(e){
    v.priorPaid=integer(e.priorPaid??0,'Погашено до начала учёта');
    if(v.priorPaid>amount)throw Error('Уже погашенный долг не может превышать сумму кредита');
  }else{
-   v.name=String(e.name||'').trim().slice(0,200)||(kind==='withdrawal'?'Выдача '+e.partner:kind==='contribution'?'Взнос '+e.partner:v.category);
+   v.name=String(e.name||'').trim().slice(0,200)||(kind==='withdrawal'?'Выдача '+e.partner:kind==='contribution'?'Взнос '+e.partner:kind==='contributionReturn'?'Возврат взноса: '+e.partner:v.category);
    if(isLoanPayment(v)){
      if(!/^[A-Za-z0-9_-]{1,100}$/.test(String(e.loanId||'')))throw Error('Выберите кредит из общих обязательств');
      v.loanId=e.loanId;v.principal=amount; // legacy v1.12 field retained as a mirror only
@@ -231,7 +233,43 @@ function obligationSummary(expenses,today=localDay()){
  const sum=k=>obligations.reduce((s,x)=>s+x[k],0);
  return {obligations,total:sum('amount'),paid:sum('paid'),remaining:sum('remaining')};
 }
+/** Refundable partner contributions are a cash liability, not a profit accrual.
+ * All existing contribution records retain their immutable ids and dates. */
+function partnerContributionSummary(expenses,from='',to='',today=localDay()){
+ if(!validDate(today)||(from&&!validDate(from))||(to&&!validDate(to))||(from&&to&&from>to))throw Error('Проверьте границы периода');
+ const active=expenses.filter(e=>e.active!==false&&inPeriod(e.date,'',today)&&['contribution','contributionReturn'].includes(expenseKind(e)));
+ const sum=(rows,kind)=>rows.filter(e=>expenseKind(e)===kind).reduce((a,e)=>a+integer(e.amount),0);
+ const accounts=PARTNERS.map(name=>{
+   const rows=active.filter(e=>e.partner===name),selected=rows.filter(e=>inPeriod(e.date,from,to)),before=from?rows.filter(e=>e.date<from):[];
+   const contributed=sum(rows,'contribution'),returned=sum(rows,'contributionReturn');
+   const opening=sum(before,'contribution')-sum(before,'contributionReturn'),periodContributed=sum(selected,'contribution'),periodReturned=sum(selected,'contributionReturn');
+   return {name,contributed,returned,remaining:contributed-returned,opening,periodContributed,periodReturned,closing:opening+periodContributed-periodReturned};
+ });
+ const total=key=>accounts.reduce((a,e)=>a+e[key],0);
+ return {accounts,contributed:total('contributed'),returned:total('returned'),remaining:total('remaining'),opening:total('opening'),periodContributed:total('periodContributed'),periodReturned:total('periodReturned'),closing:total('closing')};
+}
+/** Date-only ledger: contributions and returns on the same day are netted together.
+ * Validate the entire projected history, including edits and cancellations. */
+function validateContributionRelations(rows){
+ for(const partner of PARTNERS){
+   const days=new Map();
+   for(const e of rows){
+     if(e.active===false||e.partner!==partner)continue;
+     const kind=expenseKind(e);
+     if(kind!=='contribution'&&kind!=='contributionReturn')continue;
+     if(!validDate(e.date))throw Error('Укажите корректную дату взноса или возврата');
+     days.set(e.date,(days.get(e.date)||0)+(kind==='contribution'?1:-1)*integer(e.amount));
+   }
+   let debt=0;
+   for(const day of [...days.keys()].sort()){
+     debt+=days.get(day);
+     if(debt<0)throw Error('Возврат взноса превышает задолженность перед партнёром «'+partner+'» на дату '+day+'. Проверьте сумму, дату и предыдущие взносы.');
+   }
+ }
+ return true;
+}
 function validateExpenseRelations(rows,allowLegacyOverpayment=false,affectedLoanIds=null){
+ validateContributionRelations(rows);
  const active=rows.filter(e=>e.active!==false),loans=new Map(active.filter(e=>expenseKind(e)==='obligation').map(e=>[e.id,e])),principal=new Map();
  for(const p of active.filter(isLoanPayment)){
    const loan=loans.get(p.loanId);
@@ -277,11 +315,11 @@ function partnerLedger(orders,expenses,from='',to='',today=localDay()){
  }
  for(const e of expenses){
    if(e.active===false||!inPeriod(e.date,'',today))continue;
-   const kind=expenseKind(e);if(kind==='obligation')continue;
+   const kind=expenseKind(e);if(['obligation','contribution','contributionReturn'].includes(kind))continue;
    const amount=integer(e.amount);
-   if(kind==='withdrawal'||kind==='contribution'){
+   if(kind==='withdrawal'){
      if(!PARTNERS.includes(e.partner)){pending.undated++;continue;}
-     const delta=kind==='withdrawal'?-amount:amount;
+     const delta=-amount;
      entries.push({type:kind,id:e.id,date:e.date,amount,partner:e.partner,name:e.name,vik:e.partner==='Виктор'?delta:0,tim:e.partner==='Тимур'?delta:0});
    }else entries.push({type:'shared',id:e.id,date:e.date,amount,category:expenseCategory(e.category),name:e.name,loanId:e.loanId,principal:isLoanPayment(e)?loanPrincipal(e):null,vik:-amount/2,tim:-amount/2});
  }
@@ -290,18 +328,18 @@ function partnerLedger(orders,expenses,from='',to='',today=localDay()){
  const sums=(list,key)=>list.reduce((s,e)=>s+e[key],0);
  const byPartner=(name,key)=>{
    const opening=sums(before,key),delta=sums(selected,key);
-   return {name,current:sums(entries,key),opening,credits:sums(selected.filter(e=>e.type==='profit'),key),shared:-sums(selected.filter(e=>e.type==='shared'),key),withdrawn:-sums(selected.filter(e=>e.type==='withdrawal'),key),contributed:sums(selected.filter(e=>e.type==='contribution'),key),closing:opening+delta};
+   return {name,current:sums(entries,key),opening,credits:sums(selected.filter(e=>e.type==='profit'),key),shared:-sums(selected.filter(e=>e.type==='shared'),key),withdrawn:-sums(selected.filter(e=>e.type==='withdrawal'),key),closing:opening+delta};
  };
  const shared=selected.filter(e=>e.type==='shared');
  const categories=[...EXPENSE_CATEGORIES,...LEGACY_EXPENSE_CATEGORIES].map(category=>({category,amount:sums(shared.filter(e=>e.category===category),'amount')})).filter(e=>e.amount>0);
  return {accounts:[byPartner('Виктор','vik'),byPartner('Тимур','tim')],entries:selected,pending,categories,
    grossProfit:sums(selected.filter(e=>e.type==='profit'),'amount'),sharedTotal:sums(shared,'amount'),
-   withdrawalTotal:sums(selected.filter(e=>e.type==='withdrawal'),'amount'),contributionTotal:sums(selected.filter(e=>e.type==='contribution'),'amount')};
+   withdrawalTotal:sums(selected.filter(e=>e.type==='withdrawal'),'amount')};
 }
 /** One data snapshot for the on-screen printable report and the native PDF. No client records. */
 function financeReportData(orders,expenses,from='',to='',basis='completed',today=localDay()){
  if(!validDate(today)||!['completed','accepted'].includes(basis))throw Error('Проверьте параметры отчёта');
- const r=financialAnalysis(orders,expenses,from,to,basis),all=financialAnalysis(orders,expenses,'',today,'completed'),ledger=partnerLedger(orders,expenses,from,to,today),loans=obligationSummary(expenses,today);
+ const r=financialAnalysis(orders,expenses,from,to,basis),all=financialAnalysis(orders,expenses,'',today,'completed'),ledger=partnerLedger(orders,expenses,from,to,today),loans=obligationSummary(expenses,today),deposits=partnerContributionSummary(expenses,from,to,today);
  const fmtMoney=n=>n===null?'Не рассчитано':new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(n||0)+' ₽';
  const money=(label,value)=>[label,fmtMoney(value)];
  const sections=[];
@@ -333,24 +371,34 @@ function financeReportData(orders,expenses,from='',to='',basis='completed',today
    money('Прочие прямые расходы',-r.otherCosts),money('Общие расходы за период',-r.overhead),money(basis==='accepted'?'Расчётный результат (прогноз)':'Расчётный результат после расходов',r.profit)
  ],basis==='accepted'?'По дате приёмки, включая незавершённые заказы: это прогноз, не начисленная прибыль.':'По дате выполнения, включая готовые и выданные заказы с задолженностью. Это расчёт, а не начисления партнёрам.');
  table('Движение кассы',two,[
-   money('Учтённый остаток на начало',opening),money('Получено от клиентов',r.receipts),money('Внесено партнёрами',r.contributions),
+   money('Учтённый остаток на начало',opening),money('Получено от клиентов',r.receipts),money('Внесено партнёрами',r.contributions),money('Возвращено взносов партнёрам',-r.contributionReturns),
    money('Оплачено за запчасти',-r.paidPurchases),money('Прямые расходы заказов',-r.orderCosts),money('Общие расходы',-r.overhead),
    money('Погашение кредитов',-r.loanPrincipal),money('Личные выдачи партнёрам',-r.withdrawals),money('Движение за период',r.cashNet),
    money('Учтённый остаток на конец периода',opening+r.cashNet),money('Учтённый остаток на дату отчёта',all.cashNet),money('Долги клиентов (все даты)',all.receivables)
- ],'Касса отражает зарегистрированные оплаты. Возврат кредита и взносы не относятся к прибыли цеха.');
+ ],'Касса отражает зарегистрированные оплаты. Погашение кредита, взносы и возвраты взносов не относятся к прибыли цеха.');
  const accounts=ledger.accounts;
  table('Накопительные счета партнёров',['Показатель',...accounts.map(a=>a.name)],[
    ['Остаток на начало',...accounts.map(a=>fmtMoney(a.opening))],['Начислено по оплаченным и выданным заказам',...accounts.map(a=>fmtMoney(a.credits))],
-   ['Личные взносы',...accounts.map(a=>fmtMoney(a.contributed))],['Общие списания (вкл. кредиты)',...accounts.map(a=>fmtMoney(-a.shared))],
+   ['Общие списания (вкл. кредиты)',...accounts.map(a=>fmtMoney(-a.shared))],
    ['Личные выдачи',...accounts.map(a=>fmtMoney(-a.withdrawn))],['Остаток на конец периода',...accounts.map(a=>fmtMoney(a.closing))],['Текущий остаток на дату отчёта',...accounts.map(a=>fmtMoney(a.current))]
- ],'Общие расходы и платежи по кредитам разделены 50/50. Личные взносы и выдачи изменяют только счёт соответствующего партнёра.',[0.52,0.24,0.24]);
+ ],'Общие расходы и платежи по кредитам разделены 50/50. Личные выдачи уменьшают счёт получателя. Взносы и возвраты учитываются только в кассе и долгах по взносам.',[0.52,0.24,0.24]);
  table('Общие списания по статьям',two,[
    ...(ledger.categories.length?ledger.categories.map(e=>money(e.category,e.amount)):[['Нет списаний за период','0 ₽']]),money('Общие списания всего',ledger.sharedTotal),money('Списано с каждого партнёра',ledger.sharedTotal/2)
  ],'Включены полные платежи по кредитам; они отдельно исключены из расходов при расчёте прибыли.');
+ const depositAccounts=deposits.accounts;
+ table('Возвратные взносы партнёров',['Показатель',...depositAccounts.map(a=>a.name)],[
+   ['Долг по взносам на начало',...depositAccounts.map(a=>fmtMoney(a.opening))],
+   ['Внесено за период',...depositAccounts.map(a=>fmtMoney(a.periodContributed))],
+   ['Возвращено за период',...depositAccounts.map(a=>fmtMoney(a.periodReturned))],
+   ['Долг на конец периода',...depositAccounts.map(a=>fmtMoney(a.closing))],
+   ['Всего внесено до даты отчёта',...depositAccounts.map(a=>fmtMoney(a.contributed))],
+   ['Всего возвращено до даты отчёта',...depositAccounts.map(a=>fmtMoney(a.returned))],
+   ['Осталось вернуть на дату отчёта',...depositAccounts.map(a=>fmtMoney(a.remaining))]
+ ],'Общий долг по взносам: '+fmtMoney(deposits.remaining)+'. Возвраты не уменьшают прибыль и накопительные счета.',[0.52,0.24,0.24]);
  const loanRows=loans.obligations.map(o=>[o.name,fmtMoney(o.amount),fmtMoney(o.paid),fmtMoney(o.remaining),fmtMoney(o.payments.filter(p=>inPeriod(p.date,from,to)).reduce((sum,p)=>sum+integer(p.amount),0))]);
  table('Общие обязательства цеха',['Кредит / заём','Сумма','Погашено','Остаток','Платежи за период'],[
    ...loanRows,['ИТОГО',fmtMoney(loans.total),fmtMoney(loans.paid),fmtMoney(loans.remaining),fmtMoney(r.loanPrincipal)]
- ],'Сумма, погашено и остаток — на дату отчёта; платежи — за выбранный период. Кредиты беспроцентные.',[0.32,0.17,0.17,0.17,0.17]);
+ ],'Сумма, погашено и остаток — на дату отчёта; платежи — за выбранный период. Кредиты беспроцентные. Долг по кредитам и взносам вместе: '+fmtMoney(loans.remaining+deposits.remaining)+'.',[0.32,0.17,0.17,0.17,0.17]);
  const notes=[];
  if(r.missingPurchase||r.unknownLines)notes.push('Прибыль не рассчитана полностью: '+r.missingPurchase+' поз. без закупочной цены; '+r.unknownLines+' поз. без определённого типа.');
  if(r.undatedCompleted&&basis==='completed')notes.push('В базе '+r.undatedCompleted+' выполненных заказов без даты выполнения.');
@@ -496,5 +544,5 @@ function knownMessengers(phone,clientId,clients){
  return contacts.length===1?allowedMessengers(contacts[0].messengers||[],[phone]):[];
 }
 
-return {SCHEMA,STATUSES,ESTIMATE_STATUSES,CATALOG,PARTNERS,EXPENSE_CATEGORIES,LEGACY_EXPENSE_CATEGORIES,LOAN_CATEGORY,DIRECT_COST_CATEGORIES,expenseKind,expenseCategory,isLoanPayment,validateExpense,validateExpenseRelations,obligationSummary,fullPaymentDate,partnerLedger,financeReportData,timestamp,localDay,uid,integer,title,fresh,evolve,defaultPrices,snapshotLine,totalLines,payments,directCosts,orderTotal,balance,blankOrder,validateOrder,issueOrder,blankEstimate,validateEstimate,estimateTotals,orderFromEstimate,validatePrice,report,lineKind,hasPurchase,isDone,inPeriod,orderMoney,periodRange,financialAnalysis,normalizeName,phoneKey,dialNumber,phoneList,blankClient,validateClient,clientFromRecord,clientProjection,phoneCandidates,matchClient,clientMatches,clientHistory,vinKey,validVin,lookupVin,MESSENGER_CHANNELS,MESSENGER_STATES,mergeMessengers,messengerForPhone,setMessenger,allowedMessengers,knownMessengers,workIsDone,materializeChecklist,workProgress,reconcileWorkStatus,toggleWork};
+return {SCHEMA,STATUSES,ESTIMATE_STATUSES,CATALOG,PARTNERS,EXPENSE_CATEGORIES,LEGACY_EXPENSE_CATEGORIES,LOAN_CATEGORY,CONTRIBUTION_RETURN_CATEGORY,DIRECT_COST_CATEGORIES,expenseKind,expenseCategory,isLoanPayment,validateExpense,validateExpenseRelations,validateContributionRelations,obligationSummary,partnerContributionSummary,fullPaymentDate,partnerLedger,financeReportData,timestamp,localDay,uid,integer,title,fresh,evolve,defaultPrices,snapshotLine,totalLines,payments,directCosts,orderTotal,balance,blankOrder,validateOrder,issueOrder,blankEstimate,validateEstimate,estimateTotals,orderFromEstimate,validatePrice,report,lineKind,hasPurchase,isDone,inPeriod,orderMoney,periodRange,financialAnalysis,normalizeName,phoneKey,dialNumber,phoneList,blankClient,validateClient,clientFromRecord,clientProjection,phoneCandidates,matchClient,clientMatches,clientHistory,vinKey,validVin,lookupVin,MESSENGER_CHANNELS,MESSENGER_STATES,mergeMessengers,messengerForPhone,setMessenger,allowedMessengers,knownMessengers,workIsDone,materializeChecklist,workProgress,reconcileWorkStatus,toggleWork};
 });

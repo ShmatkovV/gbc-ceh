@@ -41,6 +41,7 @@ function env(cloud){
  vm.createContext(ctx);vm.runInContext(code,ctx);
  return {ctx,map,calls,rendered:()=>map.main.innerHTML,
  click:(act,data={})=>handlers.click({target:{closest:()=>({dataset:{act,...data}})}}),
+ check:(name,checked)=>{const f=fields.find(x=>x.name===name);assert.ok(f,'missing field '+name);f.checked=checked;handlers.change({target:f});},
  set:(name,value)=>{const f=fields.find(x=>x.name===name);assert.ok(f,'missing field '+name);f.value=String(value);handlers.input({target:f});},
  promptWith:(...items)=>prompts.push(...items),
  setCar:(i,key,value)=>{const f=fields.find(x=>x.dataset.clientCar===String(i)&&x.dataset.field===key);assert.ok(f,'missing car field '+key);f.value=String(value);handlers.input({target:f});},
@@ -369,28 +370,28 @@ storage.delete('gbc.ceh.preview.v1');a=env(false);a.click('nav',{page:'finance'}
 a.click('new-expense');assert.match(a.rendered(),/value="Зарплата"/);assert.match(a.rendered(),/value="Погашение кредита"/);
 assert.doesNotMatch(a.rendered(),/value="Аренда"|value="Налоги и сборы"/);
 a.changeId('expense-category','Погашение кредита');assert.match(a.rendered(),/Сначала добавьте кредит/);a.click('nav',{page:'finance'});
-a.click('new-contribution');a.set('partner','Виктор');a.set('amount','20000');a.click('save-expense');assert.deepEqual(accountValues(),[20000,0]);
-a.click('new-contribution');a.set('partner','Тимур');a.set('amount','10000');a.click('save-expense');assert.deepEqual(accountValues(),[20000,10000]);
+a.click('new-contribution');a.set('partner','Виктор');a.set('amount','20000');a.click('save-expense');assert.deepEqual(accountValues(),[0,0]);
+a.click('new-contribution');a.set('partner','Тимур');a.set('amount','10000');a.click('save-expense');assert.deepEqual(accountValues(),[0,0]);
 a.click('new-obligation');a.set('name','Строительство цеха');a.set('amount','100000');a.set('priorPaid','10000');a.click('save-expense');
 assert.equal(local().expenses[2].kind,'obligation');assert.equal(local().expenses[2].priorPaid,10000);
-assert.deepEqual(accountValues(),[20000,10000]);assert.match(a.rendered(),/Остаток долга<\/span><strong class="money">90[\s\u00a0]000 ₽/);
+assert.deepEqual(accountValues(),[0,0]);assert.match(a.rendered(),/Остаток долга<\/span><strong class="money">90[\s\u00a0]000 ₽/);
 assert.match(a.rendered(),/Учтённый остаток сейчас<\/span><strong class="money">30[\s\u00a0]000 ₽/);
 const loanId=local().expenses[2].id;
 a.click('new-loan-payment',{id:loanId});assert.equal(a.getField('loanId'),loanId);assert.equal(a.getField('category'),'Погашение кредита');
 assert.doesNotMatch(a.rendered(),/name="principal"|[Пп]роцент/);
 a.set('amount','91000');a.click('save-expense');assert.equal(local().expenses.length,3);
 a.set('amount','6000');a.click('save-expense');assert.equal(local().expenses[3].loanId,loanId);assert.equal(local().expenses[3].principal,6000);
-assert.deepEqual(accountValues(),[17000,7000]);assert.match(a.rendered(),/Остаток долга<\/span><strong class="money">84[\s\u00a0]000 ₽/);
+assert.deepEqual(accountValues(),[-3000,-3000]);assert.match(a.rendered(),/Остаток долга<\/span><strong class="money">84[\s\u00a0]000 ₽/);
 assert.match(a.rendered(),/Учтённый остаток сейчас<\/span><strong class="money">24[\s\u00a0]000 ₽/);
-assert.match(a.rendered(),/Личный взнос · Тимур/);assert.match(a.rendered(),/Погашен основной долг/);
-a.click('new-expense');a.set('category','Зарплата');a.set('amount','4000');a.click('save-expense');assert.deepEqual(accountValues(),[15000,5000]);
+assert.match(a.rendered(),/Возвратные взносы партнёров/);assert.match(a.rendered(),/Погашен основной долг/);
+a.click('new-expense');a.set('category','Зарплата');a.set('amount','4000');a.click('save-expense');assert.deepEqual(accountValues(),[-5000,-5000]);
 a.click('open-expense',{id:loanId});a.set('amount','11000');a.click('save-expense');assert.equal(local().expenses[2].amount,100000);
 a.click('nav',{page:'finance'});assert.match(a.rendered(),/84[\s\u00a0]000 ₽/);
 const backupV112=JSON.stringify({...local(),mode:'local',expenses:local().expenses.map(e=>e.loanId?{...e,principal:5000}:e)});storage.delete('gbc.ceh.preview.v1');a=env(false);
 a.event({type:'backupImport',payload:backupV112});a.click('nav',{page:'finance'});a.click('finance-view',{view:'cash'});
-assert.deepEqual(accountValues(),[15000,5000]);assert.match(a.rendered(),/Остаток долга<\/span><strong class="money">84[\s\u00a0]000 ₽/);
+assert.deepEqual(accountValues(),[-5000,-5000]);assert.match(a.rendered(),/Остаток долга<\/span><strong class="money">84[\s\u00a0]000 ₽/);
 a.click('new-expense');a.changeId('expense-category','Погашение кредита');assert.match(a.rendered(),/name="loanId"/);a.set('loanId',loanId);a.set('amount','1000');a.click('save-expense');
-assert.deepEqual(accountValues(),[14500,4500]);assert.match(a.rendered(),/Остаток долга<\/span><strong class="money">83[\s\u00a0]000 ₽/);
+assert.deepEqual(accountValues(),[-5500,-5500]);assert.match(a.rendered(),/Остаток долга<\/span><strong class="money">83[\s\u00a0]000 ₽/);
 console.log('PASS: category changes, contributions by partner, credit opening, repayment validation, debt and cash, payroll, backup restore, repayment via dropdown.');
 
 // Finance preview on both tabs; save/share sends the same frozen report snapshot to Android, not customer PDF.
@@ -405,10 +406,51 @@ b.click('nav',{page:'finance'});b.click('finance-view',{view:'cash'});b.click('r
 assert.match(b.rendered(),/ФИНАНСОВЫЙ ОТЧЁТ/);assert.match(b.rendered(),/Сформирован/);assert.match(b.rendered(),/Общие списания по статьям/);
 b.click('finance-pdf',{target:'save'});
 let pc=b.calls.filter(c=>c[0]==='finance-pdf');assert.equal(pc.length,1);assert.equal(pc[0][2],'save');
-const report=JSON.parse(pc[0][1]);assert.equal(report.documentType,'finance');assert.equal(report.from,'');assert.equal(report.to,'');assert.equal(report.sections.length,5);assert.equal(report.summary.spendingRows.length,3);assert.ok(report.summary.cashCurrent);assert.ok(report.summary.cashClosing);
+const report=JSON.parse(pc[0][1]);assert.equal(report.documentType,'finance');assert.equal(report.from,'');assert.equal(report.to,'');assert.equal(report.sections.length,6);assert.equal(report.summary.spendingRows.length,3);assert.ok(report.summary.cashCurrent);assert.ok(report.summary.cashClosing);
 b.click('finance-pdf',{target:'share'});pc=b.calls.filter(c=>c[0]==='finance-pdf');assert.equal(pc.length,2);assert.equal(pc[1][2],'share');assert.equal(pc[0][1],pc[1][1]);
 b.click('finance-pdf',{target:'manager'});assert.equal(b.calls.filter(c=>c[0]==='finance-pdf').length,2);
 assert.equal(b.calls.filter(c=>c[0]==='pdf').length,0);
 b.event({type:'account',signedIn:true,uid:'another-user'});b.click('finance-pdf',{target:'save'});assert.equal(b.calls.filter(c=>c[0]==='finance-pdf').length,2);
 b.click('nav',{page:'finance'});b.click('finance-report');assert.match(b.rendered(),/report-cash-warning[^>]*>[^<]*не полностью синхронизированные данные/);
 console.log('PASS: finance PDF preview, period filter, native save and share, fixed snapshot, no client PDF or cross-account data.');
+
+// Operation journal: existing contributions, repayment creation via expense category,
+// independent cash/debt, editing, cancellation, and JSON backup/restore.
+storage.delete('gbc.ceh.preview.v1');a=env(false);a.click('nav',{page:'finance'});a.click('finance-view',{view:'cash'});
+a.click('new-contribution');a.set('partner','Виктор');a.set('amount','50000');a.set('name','На оборудование');a.click('save-expense');
+a.click('new-contribution');a.set('partner','Тимур');a.set('amount','30000');a.click('save-expense');
+assert.deepEqual(accountValues(),[0,0]);
+assert.match(a.rendered(),/Цех должен по взносам<\/span><strong class="money">80[\s\u00a0]000 ₽/);
+assert.match(a.rendered(),/Учтённый остаток сейчас<\/span><strong class="money">80[\s\u00a0]000 ₽/);
+a.click('new-expense');assert.match(a.rendered(),/value="Возврат взноса партнёру"/);
+a.changeId('expense-category','Возврат взноса партнёру');assert.match(a.rendered(),/Долг по взносам на дату операции/);
+a.set('amount','50001');a.click('save-expense');assert.equal(local().expenses.length,2);
+a.set('amount','20000');a.click('save-expense');assert.equal(local().expenses.length,3);
+const refundId=local().expenses[2].id,depositId=local().expenses[0].id;
+assert.equal(local().expenses[2].kind,'contributionReturn');
+assert.deepEqual(accountValues(),[0,0]);
+assert.match(a.rendered(),/Учтённый остаток сейчас<\/span><strong class="money">60[\s\u00a0]000 ₽/);
+assert.match(a.rendered(),/Цех должен по взносам<\/span><strong class="money">60[\s\u00a0]000 ₽/);
+a.click('finance-view',{view:'operations',filter:'contribution'});
+assert.match(a.rendered(),/Взнос · Виктор/);assert.match(a.rendered(),/На оборудование/);
+assert.match(a.rendered(),/data-id="[^"]+">Изменить/);assert.doesNotMatch(a.rendered(),/Возврат взноса · Виктор/);
+a.click('open-expense',{id:depositId});a.set('amount','10000');a.click('save-expense');
+assert.equal(local().expenses[0].amount,50000);
+a.check('active',false);a.click('save-expense');assert.equal(local().expenses[0].active,true);
+a.click('nav',{page:'finance'});a.click('operation-filter',{filter:'contributionReturn'});
+assert.match(a.rendered(),/Возврат взноса · Виктор/);assert.doesNotMatch(a.rendered(),/Взнос · Тимур/);
+a.click('open-expense',{id:refundId});assert.equal(a.getField('partner'),'Виктор');assert.equal(a.getField('amount'),'20000');
+a.set('amount','25000');a.click('save-expense');assert.equal(local().expenses[2].amount,25000);assert.match(a.rendered(),/Возврат взноса · Виктор/);
+a.click('finance-view',{view:'cash'});assert.match(a.rendered(),/Учтённый остаток сейчас<\/span><strong class="money">55[\s\u00a0]000 ₽/);
+assert.deepEqual(accountValues(),[0,0]);
+a.click('finance-report');assert.match(a.rendered(),/Возвратные взносы партнёров/);assert.match(a.rendered(),/Возвращено взносов партнёрам/);
+a.ctx.GBCNative.back();
+a.click('finance-view',{view:'operations',filter:'contributionReturn'});a.click('open-expense',{id:refundId});a.check('active',false);a.click('save-expense');
+assert.equal(local().expenses[2].active,false);assert.match(a.rendered(),/отменено/);
+a.click('finance-view',{view:'cash'});assert.match(a.rendered(),/Учтённый остаток сейчас<\/span><strong class="money">80[\s\u00a0]000 ₽/);
+const backup166=JSON.stringify({...local(),schemaVersion:2,mode:'local'});storage.delete('gbc.ceh.preview.v1');a=env(false);
+a.event({type:'backupImport',payload:backup166});a.click('nav',{page:'finance'});a.click('finance-view',{view:'operations',filter:'contributionReturn'});
+assert.match(a.rendered(),/Возврат взноса · Виктор/);assert.match(a.rendered(),/отменено/);
+a.click('open-expense',{id:refundId});a.check('active',true);a.click('save-expense');a.click('finance-view',{view:'cash'});
+assert.match(a.rendered(),/Учтённый остаток сейчас<\/span><strong class="money">55[\s\u00a0]000 ₽/);assert.deepEqual(accountValues(),[0,0]);
+console.log('PASS: contribution history, return dropdown, edit/void checks, restored operations, return-only cash/debt, PDF and persistence.');

@@ -14,7 +14,7 @@ o.payments=[{amount:5000,date:o.acceptedDate,note:'Аванс'}];o.costs=[{amoun
 assert.equal(C.balance(o),8600);assert.equal(C.directCosts(o),700);
 const e={...C.fresh(),name:'Расход',date:o.acceptedDate,amount:900,active:true};
 const r=C.report([o],[e],o.acceptedDate,o.acceptedDate);
-assert.deepEqual(r,{invoiced:13600,receipts:5000,orderCosts:700,overhead:900,withdrawals:0,contributions:0,loanPrincipal:0,netCash:3400,receivables:8600,orders:1});
+assert.deepEqual(r,{invoiced:13600,receipts:5000,orderCosts:700,overhead:900,withdrawals:0,contributions:0,contributionReturns:0,loanPrincipal:0,netCash:3400,receivables:8600,orders:1});
 assert.equal(C.report([{...o,status:'Отменён'}],[],o.acceptedDate,o.acceptedDate).invoiced,0);
 assert.equal(C.report([{...o,status:'Отменён'}],[],o.acceptedDate,o.acceptedDate).receipts,5000);
 const changed=C.evolve(o,{...o,client:'Другой'});assert.equal(changed.revision,2);assert.equal(o.id,changed.id);assert.equal(o.createdAt,changed.createdAt);
@@ -276,8 +276,9 @@ console.log('PASS: paid and issued only, dated profit, 50/50, personal withdrawa
  assert.equal(a.contributions,30000);assert.equal(a.loanPrincipal,8000);assert.equal(a.loanInterest,undefined);
  assert.equal(a.overhead,4000);assert.equal(a.profit,-4000);assert.equal(a.cashNet,18000);
  const l=C.partnerLedger([],rows,d3,d4);
- assert.deepEqual(l.accounts.map(a=>a.opening),[20000,10000]);assert.deepEqual(l.accounts.map(a=>a.shared),[6000,6000]);assert.deepEqual(l.accounts.map(a=>a.current),[14000,4000]);
- assert.deepEqual(C.partnerLedger([],rows,d2,d2).accounts.map(a=>a.contributed),[20000,10000]);
+ assert.deepEqual(l.accounts.map(a=>a.opening),[0,0]);assert.deepEqual(l.accounts.map(a=>a.shared),[6000,6000]);assert.deepEqual(l.accounts.map(a=>a.current),[-6000,-6000]);
+ assert.deepEqual(C.partnerContributionSummary(rows,d2,d2).accounts.map(a=>a.periodContributed),[20000,10000]);
+ assert.deepEqual(C.partnerLedger([],rows,d2,d2).entries,[]);
  assert.equal(C.obligationSummary(rows,d2).paid,10000);
  assert.throws(()=>C.validateExpense({...payment,amount:0}));
  assert.equal(C.validateExpense({...payment,principal:7000}).principal,6000);
@@ -318,11 +319,11 @@ console.log('PASS: contributions, multiple workshop loans, opening debt and prio
  assert.deepEqual(row('Движение кассы','Погашение кредитов').map(number),[-6000]);
  assert.deepEqual(row('Движение кассы','Учтённый остаток на конец периода').map(number),[22000]);
  assert.deepEqual(row('Финансовый результат','Расчётный результат после расходов').map(number),[8000]);
- assert.deepEqual(row('Накопительные счета партнёров','Остаток на конец периода').map(number),[21000,1000]);
+ assert.deepEqual(row('Накопительные счета партнёров','Остаток на конец периода').map(number),[1000,1000]);
  assert.deepEqual(row('Общие обязательства цеха','Кредит на строительство').map(number),[50000,16000,34000,6000]);
  assert.deepEqual(row('Общие списания по статьям','Зарплата').map(number),[2000]);
  assert.equal(r.from,d2);assert.equal(r.to,d4);assert.equal(r.generatedDate,d4);
- assert.equal(r.documentType,'finance');assert.equal(r.sections.length,5);
+ assert.equal(r.documentType,'finance');assert.equal(r.sections.length,6);
  assert.doesNotMatch(JSON.stringify(r),/Частные данные клиента|79000000000|p-report/);
  const missing=C.validateOrder({...C.blankOrder(),client:'Данные',acceptedDate:d2,completedDate:d2,status:'Готов',lines:[{...C.snapshotLine({name:'Деталь',price:1200}),kind:'part',purchasePrice:null}]});
  const incomplete=C.financeReportData([missing],[],d2,d4,'completed',d4);
@@ -331,7 +332,7 @@ console.log('PASS: contributions, multiple workshop loans, opening debt and prio
  const predicted=C.financeReportData([missing],[],d2,d4,'accepted',d4);
  assert.match(predicted.sections[0].note,/прогноз/);
  assert.throws(()=>C.financeReportData([],[],d4,d2));
- assert.equal(C.financeReportData([],[],'','','completed',d4).sections.length,5);
+ assert.equal(C.financeReportData([],[],'','','completed',d4).sections.length,6);
 }
 console.log('PASS: financial PDF snapshot, exact period cash opening/closing, profit/partner/loans/categories, missing-cost guards, privacy.');
 
@@ -358,3 +359,50 @@ console.log('PASS: financial PDF snapshot, exact period cash opening/closing, pr
  assert.match(C.financeReportData([missing],rows,d2,d3,'completed',d4).summary.cashWarning,/завышен/);
 }
 console.log('PASS: first-page cash totals, historical end vs today, equipment and tools by period and cumulative, voided and future postings, negative balances and missing purchase warnings.');
+
+// Clean partner accounting: legacy cash contributions are now refundable funding.
+{
+ const d1='2025-01-01',d2='2025-01-02',d3='2025-01-03',d4='2025-01-04';
+ const e=(kind,partner,amount,date,extra={})=>C.validateExpense({...C.fresh(),kind,partner,amount,date,...extra});
+ const vik=e('contribution','Виктор',50000,d1),tim=e('contribution','Тимур',30000,d1);
+ const back=e('contributionReturn','Виктор',20000,d3);
+ const order=C.issueOrder(C.validateOrder({...C.blankOrder(),id:'return-test',number:1,client:'Тест',acceptedDate:d2,completedDate:d2,status:'Готов',lines:[{...C.snapshotLine({name:'Работа',price:30000}),workDone:true}]}),30000,d2);
+ const before=[vik,tim],after=[vik,tim,back];
+ assert.equal(C.validateExpenseRelations(after),true);
+ assert.equal(C.financialAnalysis([order],before).cashNet,110000);
+ assert.equal(C.financialAnalysis([order],after).cashNet,90000);
+ assert.equal(C.financialAnalysis([order],after).contributionReturns,20000);
+ assert.equal(C.financialAnalysis([order],after).profit,30000);
+ assert.equal(C.financialAnalysis([order],after).overhead,0);
+ assert.deepEqual(C.partnerLedger([order],before).accounts,C.partnerLedger([order],after).accounts);
+ assert.deepEqual(C.partnerLedger([order],after).accounts.map(a=>a.current),[15000,15000]);
+ assert.equal(C.partnerLedger([order],after).entries.length,1);
+ let debt=C.partnerContributionSummary(after,d2,d3,d4);
+ assert.deepEqual(debt.accounts.map(a=>a.remaining),[30000,30000]);
+ assert.deepEqual(debt.accounts.map(a=>a.opening),[50000,30000]);
+ assert.deepEqual(debt.accounts.map(a=>a.periodContributed),[0,0]);
+ assert.deepEqual(debt.accounts.map(a=>a.periodReturned),[20000,0]);
+ assert.equal(debt.remaining,60000);
+ assert.equal(debt.closing,60000);
+ assert.throws(()=>C.validateExpenseRelations([vik,tim,{...back,amount:50001}]),/превышает задолженность/);
+ assert.throws(()=>C.validateExpenseRelations([vik,tim,{...back,partner:'Тимур',amount:30001}]),/Тимур/);
+ assert.throws(()=>C.validateExpenseRelations([{...vik,active:false},tim,back]),/Виктор/);
+ assert.throws(()=>C.validateExpenseRelations([{...vik,date:d4},tim,back]),/на дату/);
+ assert.throws(()=>C.validateExpenseRelations([{...vik,amount:19000},tim,back]),/превышает/);
+ assert.equal(C.validateExpenseRelations([back,tim,{...vik,date:d3}]),true); // same day, independent of list order
+ assert.equal(C.validateExpenseRelations([vik,tim,{...back,amount:50000}]),true);
+ assert.equal(C.partnerContributionSummary([vik,tim,{...back,active:false}]).remaining,80000);
+ assert.equal(C.financialAnalysis([order],[vik,tim,{...back,active:false}]).cashNet,110000);
+ assert.throws(()=>e('contributionReturn','Другой',10,d1));
+ assert.throws(()=>e('contributionReturn','Виктор',0,d1));
+ assert.equal(back.category,C.CONTRIBUTION_RETURN_CATEGORY);
+ const report=C.financeReportData([order],after,d2,d3,'completed',d4);
+ const get=(name,label)=>report.sections.find(s=>s.title===name).rows.find(r=>r[0]===label).slice(1);
+ const num=x=>Number(x.replace(/[^\d.,-]/g,'').replace(',','.'));
+ assert.deepEqual(get('Движение кассы','Возвращено взносов партнёрам').map(num),[-20000]);
+ assert.deepEqual(get('Возвратные взносы партнёров','Осталось вернуть на дату отчёта').map(num),[30000,30000]);
+ assert.deepEqual(get('Накопительные счета партнёров','Текущий остаток на дату отчёта').map(num),[15000,15000]);
+ assert.ok(!report.sections.find(s=>s.title==='Накопительные счета партнёров').rows.some(r=>r[0].includes('взнос')));
+ assert.equal(num(report.summary.cashCurrent),90000);
+}
+console.log('PASS: refundable capital, no accrual, return cash/debt only, historical edits and cancellations, per-partner chronology and PDF.');
