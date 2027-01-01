@@ -12,3 +12,6 @@ app/google-services.json
 desktop/web/
 desktop/dist/
 desktop/GBC_CEH_Windows.exe
+
+cloud/public/
+cloud/firebase-config.js
