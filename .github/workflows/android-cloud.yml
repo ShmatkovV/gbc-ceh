@@ -35,7 +35,7 @@ jobs:
           import json
           c=json.load(open('app/google-services.json'))
           assert c['project_info']['project_id']=='gbc-e60c0'
-          assert any(x['client_info']['android_client_info']['package_name']=='ru.gbcceh.app' and any(v.get('client_type')==3 for v in x.get('oauth_client',[])) for x in c['client'])
+          assert any(x['client_info']['android_client_info']['package_name']=='ru.gbcceh.app' and any(v.get('client_type')==3 for v in x.get('oauth_client',[])) and any(v.get('client_type')==1 and v.get('android_info',{}).get('certificate_hash','').lower()=='7b9117296cb80b64fa09f2863f5334fef7008156' for v in x.get('oauth_client',[])) for x in c['client'])
           PY
             echo "GBC_CONFIGURED=true" >> "$GITHUB_ENV"
           else
@@ -55,3 +55,4 @@ jobs:
           name: gbc-ceh-cloud-unsigned
           path: dist/
           if-no-files-found: error
+          retention-days: 1
