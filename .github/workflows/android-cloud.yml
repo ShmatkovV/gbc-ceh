@@ -8,6 +8,8 @@ on:
       - "test/**"
       - "cloud/**"
       - ".github/workflows/android-cloud.yml"
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -43,16 +45,26 @@ jobs:
             echo "No Firebase config: compilation only, no distributable APK."
           fi
       - run: gradle --no-daemon :app:assembleRelease
-      - name: Stage configured unsigned APK for private local signing
+      - name: Sign release with registered Android certificate
         if: env.GBC_CONFIGURED == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.GBC_RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.GBC_RELEASE_KEYSTORE_PASSWORD }}
         run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_BASE64" && test -n "$KEYSTORE_PASSWORD"
+          umask 077
+          keyfile=$(mktemp)
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keyfile"
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release-unsigned.apk dist/
-          cp "$ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" dist/
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$keyfile" --ks-type PKCS12 --ks-key-alias gbc-cloud --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD --out dist/GBC_CEH_Cloud_1.17.apk app/build/outputs/apk/release/app-release-unsigned.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs dist/GBC_CEH_Cloud_1.17.apk | tee /tmp/gbc-signature-check.txt
+          grep -i 'SHA-1 digest: 7b9117296cb80b64fa09f2863f5334fef7008156' /tmp/gbc-signature-check.txt
       - uses: actions/upload-artifact@v4
         if: env.GBC_CONFIGURED == 'true'
         with:
-          name: gbc-ceh-cloud-unsigned
-          path: dist/
+          name: gbc-ceh-cloud-release
+          path: dist/GBC_CEH_Cloud_1.17.apk
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
