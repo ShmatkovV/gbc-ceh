@@ -10,6 +10,7 @@ assert.ok(financeCSV([['Статья','Сумма'],['Инструмент','1 0
 const date='2026-01-01',expense=(kind,amount,extra={})=>C.validateExpense({...C.fresh(),date,kind,amount,...extra});
 const rows=[expense('contribution',50000,{partner:'Виктор'}),expense('contributionReturn',20000,{partner:'Виктор'}),expense('shared',10000,{category:'Инструмент'})];
 assert.deepEqual(cashChartData(C,{orders:[],expenses:rows},date,date),{received:50000,spent:30000,net:20000});
+assert.deepEqual(cashChartData(C,{orders:[],expenses:[...rows,expense('fundIn',6000),expense('fundOut',1000)]},date,date),{received:56000,spent:31000,net:25000});
 assert.equal(fs.readFileSync(__dirname+'/web/core.js','utf8'),fs.readFileSync(__dirname+'/../app/src/main/assets/core.js','utf8'));
 assert.equal(fs.readFileSync(__dirname+'/web/app.js','utf8'),fs.readFileSync(__dirname+'/../app/src/main/assets/app.js','utf8'));
 const manifest=JSON.parse(fs.readFileSync(__dirname+'/web/manifest.webmanifest','utf8'));

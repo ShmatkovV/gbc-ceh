@@ -14,7 +14,7 @@ o.payments=[{amount:5000,date:o.acceptedDate,note:'Аванс'}];o.costs=[{amoun
 assert.equal(C.balance(o),8600);assert.equal(C.directCosts(o),700);
 const e={...C.fresh(),name:'Расход',date:o.acceptedDate,amount:900,active:true};
 const r=C.report([o],[e],o.acceptedDate,o.acceptedDate);
-assert.deepEqual(r,{invoiced:13600,receipts:5000,orderCosts:700,overhead:900,withdrawals:0,contributions:0,contributionReturns:0,loanPrincipal:0,netCash:3400,receivables:8600,orders:1});
+assert.deepEqual(r,{invoiced:13600,receipts:5000,orderCosts:700,overhead:900,withdrawals:0,contributions:0,contributionReturns:0,fundIn:0,fundOut:0,loanPrincipal:0,netCash:3400,receivables:8600,orders:1});
 assert.equal(C.report([{...o,status:'Отменён'}],[],o.acceptedDate,o.acceptedDate).invoiced,0);
 assert.equal(C.report([{...o,status:'Отменён'}],[],o.acceptedDate,o.acceptedDate).receipts,5000);
 const changed=C.evolve(o,{...o,client:'Другой'});assert.equal(changed.revision,2);assert.equal(o.id,changed.id);assert.equal(o.createdAt,changed.createdAt);
@@ -448,3 +448,36 @@ console.log('PASS: refundable capital, no accrual, return cash/debt only, histor
  assert.deepEqual(balances([loss,later],operations),[5000,5000]);
 }
 console.log('PASS: nonnegative partner balances, no negative carry, actual cash and debt unchanged, same-day ordering, capped deductions, report reconciliation.');
+
+// Fund transfers are cash-only: no partner credit/debit, profit or debt.
+{
+ const date='2026-01-01',next='2026-01-02';
+ const expense=(kind,amount,day=date,more={})=>C.validateExpense({...C.fresh(),kind,date:day,amount,...more});
+ const order=C.issueOrder(C.validateOrder({...C.blankOrder(),number:1,client:'Клиент',acceptedDate:date,completedDate:date,status:'Готов',lines:[{...C.snapshotLine({name:'Работа',price:10000}),workDone:true}]}),10000,date);
+ const base=[expense('contribution',3000,date,{partner:'Виктор'}),expense('obligation',5000,date,{name:'Станок'})];
+ const input=expense('fundIn',15000,date,{partner:'Тимур',name:'На инструмент'});
+ const output=expense('fundOut',6000,next,{partner:'Виктор'});
+ assert.equal(input.category,'Поступление из Фонда');
+ assert.equal(output.category,'Передача средств в Фонд');
+ assert.equal(input.partner,null);
+ assert.equal(output.partner,null);
+ for(const kind of ['fundIn','fundOut'])for(const amount of [0,-5])assert.throws(()=>expense(kind,amount));
+ const all=[...base,input,output],before=C.financialAnalysis([order],base),after=C.financialAnalysis([order],all);
+ assert.equal(after.cashNet,before.cashNet+9000);
+ assert.equal(after.fundIn,15000);assert.equal(after.fundOut,6000);
+ assert.equal(after.profit,before.profit);assert.equal(after.overhead,before.overhead);
+ assert.deepEqual(C.partnerLedger([order],all,'','',next),C.partnerLedger([order],base,'','',next));
+ assert.deepEqual(C.partnerContributionSummary(all,'','',next),C.partnerContributionSummary(base,'','',next));
+ assert.deepEqual(C.obligationSummary(all,next),C.obligationSummary(base,next));
+ assert.equal(C.validateExpenseRelations(all),true);
+ assert.equal(C.financialAnalysis([order],all,next,next).cashNet,-6000);
+ assert.equal(C.financialAnalysis([],[output]).cashNet,-6000);
+ assert.equal(C.financialAnalysis([order],[...base,input,{...output,active:false}]).cashNet,before.cashNet+15000);
+ const report=C.financeReportData([order],all,next,next,'completed',next);
+ const cash=report.sections.find(s=>s.title==='Движение кассы').rows;
+ const num=label=>Number(cash.find(r=>r[0]===label)[1].replace(/[^\d-]/g,''));
+ assert.equal(num('Поступление из Фонда'),0);assert.equal(num('Передано в Фонд'),-6000);
+ assert.equal(num('Учтённый остаток на начало'),before.cashNet+15000);
+ assert.equal(num('Учтённый остаток на конец периода'),after.cashNet);
+}
+console.log('PASS: Fund transfers, actual cash, dates, period PDF, cancellation, no effect on profit or partner accounts/debts.');

@@ -13,7 +13,7 @@ function financeCSV(rows){
 }
 function cashChartData(core,data,from='',to=''){
  const r=core.financialAnalysis(data.orders||[],data.expenses||[],from,to,'completed');
- return {received:r.receipts+r.contributions,spent:r.paidPurchases+r.orderCosts+r.overhead+r.loanPrincipal+r.withdrawals+r.contributionReturns,net:r.cashNet};
+ return {received:r.receipts+r.contributions+r.fundIn,spent:r.paidPurchases+r.orderCosts+r.overhead+r.loanPrincipal+r.withdrawals+r.contributionReturns+r.fundOut,net:r.cashNet};
 }
 if(typeof module==='object'&&module.exports){module.exports={csvCell,financeCSV,cashChartData};return;}
 const $=(selector,root=document)=>root.querySelector(selector);

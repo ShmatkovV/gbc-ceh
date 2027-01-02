@@ -1,4 +1,4 @@
-# ГБЦ ЦЕХ 1.18 — cloud hosting and partner read-only cabinet
+# ГБЦ ЦЕХ 1.19 — cloud hosting and partner read-only cabinet
 
 The owner continues using the existing web app and signed Android APK. The partner visits `/viewer.html`, a separate named Firebase app with session-only Google persistence, a memory-only Firestore cache, and no data-writing API. Finance uses the same `core.js` as the owner app. No account IDs, emails, credentials or real records are included in public assets or this repository.
 
@@ -12,3 +12,6 @@ The public app output contains no ACL/private ID or customer data. Test:
 Publish hosting with the owner's local Firebase CLI:
 `cd cloud && firebase deploy --config firebase.hosting.json --only hosting --project gbc-e60c0`.
 Use the already verified owner-specific Rules template via Firebase Console separately; never deploy the old root rules. The production database must not contain disposable test orders. Only the partner can confirm sign-in under their own Google account.
+
+## Fund transfers (1.19)
+New cash-only operation kinds fundIn/fundOut are included in cash flow, period reports and partner read-only viewing. They are excluded from profit, partner ledgers, deposits and loan balances. Update all clients before entering these new kinds: older clients would classify them as shared expenses. The independent Fund application does not receive automatic mirrored entries. No Firestore rule changes are needed.

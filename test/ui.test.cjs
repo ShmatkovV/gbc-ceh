@@ -454,3 +454,25 @@ assert.match(a.rendered(),/Возврат взноса · Виктор/);assert.
 a.click('open-expense',{id:refundId});a.check('active',true);a.click('save-expense');a.click('finance-view',{view:'cash'});
 assert.match(a.rendered(),/Учтённый остаток сейчас<\/span><strong class="money">55[\s\u00a0]000 ₽/);assert.deepEqual(accountValues(),[0,0]);
 console.log('PASS: contribution history, return dropdown, edit/void checks, restored operations, return-only cash/debt, PDF and persistence.');
+
+// Cash-only Fund operations: add, filter, edit, cancel and PDF.
+storage.delete('gbc.ceh.preview.v1');a=env(false);a.click('nav',{page:'finance'});a.click('finance-view',{view:'cash'});
+assert.match(a.rendered(),/Из Фонда/);assert.match(a.rendered(),/В Фонд/);
+a.click('new-fund-in');assert.match(a.rendered(),/Поступление из Фонда/);assert.doesNotMatch(a.rendered(),/name="partner"|name="category"/);
+a.set('name','На оборудование');a.set('amount','10000');a.click('save-expense');
+a.click('new-fund-out');assert.match(a.rendered(),/Передача средств в Фонд/);
+a.set('amount','4000');a.click('save-expense');
+assert.equal(local().expenses[0].kind,'fundIn');assert.equal(local().expenses[1].kind,'fundOut');
+assert.match(a.rendered(),/Учтённый остаток сейчас<\/span><strong class="money">6[\s\u00a0]000 ₽/);
+assert.deepEqual(accountValues(),[0,0]);
+a.click('finance-view',{view:'operations',filter:'fund'});
+assert.match(a.rendered(),/Поступление из Фонда/);assert.match(a.rendered(),/Передача средств в Фонд/);assert.match(a.rendered(),/На оборудование/);
+a.click('open-expense',{id:local().expenses[1].id});a.set('amount','3000');a.click('save-expense');
+assert.equal(local().expenses[1].amount,3000);
+a.click('finance-view',{view:'cash'});assert.match(a.rendered(),/Учтённый остаток сейчас<\/span><strong class="money">7[\s\u00a0]000 ₽/);
+a.click('finance-report');assert.match(a.rendered(),/Поступление из Фонда/);assert.match(a.rendered(),/Передано в Фонд/);
+a.ctx.GBCNative.back();
+a.click('finance-view',{view:'operations',filter:'fund'});a.click('open-expense',{id:local().expenses[1].id});a.check('active',false);a.click('save-expense');
+assert.equal(local().expenses[1].active,false);
+a.click('finance-view',{view:'cash'});assert.match(a.rendered(),/Учтённый остаток сейчас<\/span><strong class="money">10[\s\u00a0]000 ₽/);
+assert.deepEqual(accountValues(),[0,0]);console.log('PASS: Fund cash controls, journal filter, edit, cancel, PDF and partner accounts.');
